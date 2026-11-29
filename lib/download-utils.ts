@@ -1,10 +1,59 @@
 export type DownloadFileOptions = {
     disableNativeShare?: boolean;
     nativeShareOnly?: boolean;
+    /** 调用方自己会弹窗说明结果时置 true，避免和这里的轻提示重复 */
+    suppressToast?: boolean;
 };
 
 /** android-shell 壳的 WebView UA 后缀标识（见 MainActivity.kt 的 userAgentString 拼接）。 */
 const FLOAT_SHELL_UA_MARK = "FloatShell/";
+
+/**
+ * 下载结果的一句话提示。
+ * 壳里落盘（MediaStore 写「下载」目录）页面和壳都不给任何反馈，用户会以为没点上；
+ * 所以这里统一补一个自绘的轻提示，不依赖 App 的 CSS（设置页、游戏、插件页都能用）。
+ */
+function notifyDownload(message: string, ok = true) {
+    if (typeof document === "undefined" || !document.body) return;
+    try {
+        const id = "float-download-toast";
+        let el = document.getElementById(id);
+        if (!el) {
+            el = document.createElement("div");
+            el.id = id;
+            el.style.cssText = [
+                "position:fixed",
+                "left:50%",
+                "bottom:calc(env(safe-area-inset-bottom, 0px) + 96px)",
+                "transform:translateX(-50%)",
+                "max-width:82vw",
+                "padding:10px 16px",
+                "border-radius:999px",
+                "color:#fff",
+                "font-size:13px",
+                "line-height:1.45",
+                "word-break:break-all",
+                "z-index:2147483000",
+                "box-shadow:0 8px 24px rgba(0,0,0,.28)",
+                "pointer-events:none",
+                "transition:opacity .18s ease",
+            ].join(";");
+            document.body.appendChild(el);
+        }
+        el.style.background = ok ? "rgba(24,24,24,.9)" : "rgba(158,32,32,.94)";
+        el.textContent = message;
+        el.style.opacity = "1";
+        const timerKey = "__floatDownloadToastTimer";
+        const w = window as unknown as Record<string, number | undefined>;
+        const prev = w[timerKey];
+        if (prev) window.clearTimeout(prev);
+        w[timerKey] = window.setTimeout(() => {
+            el!.style.opacity = "0";
+        }, 2600);
+    } catch {
+        // 提示失败不影响导出本身
+    }
+}
 
 /** 壳暴露的原生桥（能力按需特性检测，非壳环境为 undefined）。 */
 type FloatShellBridge = {
@@ -63,7 +112,14 @@ export function isIOSBrowser(): boolean {
     return /iPad|iPhone|iPod/i.test(ua) || (platform === "MacIntel" && navigator.maxTouchPoints > 1);
 }
 
-export async function downloadFile(blob: Blob, filename: string, options: DownloadFileOptions = {}): Promise<void> {
+/**
+ * 文件最终去了哪里——调用方据此给用户一句明确的提示。
+ * 壳里落盘是**没有任何界面反馈**的（MediaStore 写进「下载」目录，页面和壳都不弹窗），
+ * 所以只能由页面自己说明，否则用户会以为点了没用。
+ */
+export type DownloadOutcome = "shell" | "browser" | "shared" | "cancelled";
+
+export async function downloadFile(blob: Blob, filename: string, options: DownloadFileOptions = {}): Promise<DownloadOutcome> {
     const url = URL.createObjectURL(blob);
     const anchorDownload = () => {
         const a = document.createElement("a");
@@ -86,12 +142,12 @@ export async function downloadFile(blob: Blob, filename: string, options: Downlo
             try {
                 await navigator.share({ files: [file] });
                 setTimeout(() => URL.revokeObjectURL(url), 1000);
-                return;
+                return "shared";
             } catch (err) {
                 // User explicitly dismissed the share sheet → respect it, don't force a download.
                 if (err instanceof DOMException && err.name === "AbortError") {
                     setTimeout(() => URL.revokeObjectURL(url), 1000);
-                    return;
+                    return "cancelled";
                 }
                 // Any other failure (webview without real file-share support, lost user
                 // activation, etc.) is surfaced to the caller on iOS instead of opening
@@ -99,7 +155,9 @@ export async function downloadFile(blob: Blob, filename: string, options: Downlo
             }
         }
         setTimeout(() => URL.revokeObjectURL(url), 1000);
-        throw new Error("当前浏览器没有成功打开系统分享，请在 Safari 中重试，或导出轻量备份后再试。");
+        const shareError = new Error("当前浏览器没有成功打开系统分享，请在 Safari 中重试，或导出轻量备份后再试。");
+        if (!options.suppressToast) notifyDownload(`导出失败：${shareError.message}`, false);
+        throw shareError;
     }
 
     // 壳环境：blob: + a[download] 在 WebView 里不会落盘（DownloadManager 取不到内存地址），
@@ -110,7 +168,8 @@ export async function downloadFile(blob: Blob, filename: string, options: Downlo
             const base64 = await blobToBase64(blob);
             if (shell.saveBase64File(filename, base64)) {
                 setTimeout(() => URL.revokeObjectURL(url), 1000);
-                return;
+                if (!options.suppressToast) notifyDownload(`已保存到手机「下载」：${filename}`);
+                return "shell";
             }
         } catch {
             // 交给下面的浏览器兜底路径
@@ -119,6 +178,8 @@ export async function downloadFile(blob: Blob, filename: string, options: Downlo
 
     anchorDownload();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
+    if (!options.suppressToast) notifyDownload(`已开始下载：${filename}`);
+    return "browser";
 }
 
 /** Blob → 纯 base64（去掉 data URL 前缀），供壳的 saveBase64File 使用。 */

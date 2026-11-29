@@ -16,6 +16,7 @@ import { SettingsContext } from "../phone-settings-app";
 import { BottomSheet, ConfirmDialog, TextExpandModal } from "@/components/ui/modal";
 import { SwipeActionRow, useSwipeActions } from "@/components/ui/swipe-actions";
 import { notifyMascotPageContext } from "@/lib/mascot-events";
+import { downloadFile } from "@/lib/download-utils";
 
 export function WorldBookManager({ isActive = true }: { isActive?: boolean } = {}) {
     const [books, setBooks] = useState<WorldBookConfig[]>([]);
@@ -26,6 +27,8 @@ export function WorldBookManager({ isActive = true }: { isActive?: boolean } = {
     const [isLoaded, setIsLoaded] = useState(false);
     const [expandUid, setExpandUid] = useState<string | null>(null);
     const [importError, setImportError] = useState<string | null>(null);
+    // 壳里落盘零反馈（页面和壳都不弹窗），必须由页面自己说清楚文件去哪了
+    const [exportNotice, setExportNotice] = useState<{ ok: boolean; title: string; message: string } | null>(null);
 
     const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -313,10 +316,30 @@ export function WorldBookManager({ isActive = true }: { isActive?: boolean } = {
         if (fileInputRef.current) fileInputRef.current.value = "";
     };
 
+    const reportExport = (filename: string, outcome: "shell" | "browser" | "shared" | "cancelled") => {
+        if (outcome === "shell") {
+            setExportNotice({ ok: true, title: "已保存到手机「下载」", message: `文件：${filename}。打开「文件管理 → 下载」就能找到它。` });
+            return;
+        }
+        if (outcome === "browser") {
+            setExportNotice({ ok: true, title: "已开始下载", message: `文件：${filename}` });
+            return;
+        }
+        if (outcome === "shared") {
+            setExportNotice({ ok: true, title: "已导出", message: "文件已交给系统分享面板。" });
+            return;
+        }
+        setExportNotice({ ok: false, title: "已取消导出", message: "分享面板被关掉了，这次没有导出文件。" });
+    };
+
     const handleExport = async (book: WorldBookConfig) => {
-        const { downloadFile } = await import("@/lib/download-utils");
-        const blob = new Blob([JSON.stringify(book, null, 2)], { type: "application/json" });
-        await downloadFile(blob, `${book.name || "worldbook"}.json`);
+        const filename = `${book.name || "worldbook"}.json`;
+        try {
+            const blob = new Blob([JSON.stringify(book, null, 2)], { type: "application/json" });
+            reportExport(filename, await downloadFile(blob, filename, { suppressToast: true }));
+        } catch (e) {
+            setExportNotice({ ok: false, title: "导出失败", message: `${e instanceof Error ? e.message : String(e)}` });
+        }
     };
 
     // --- Entry Level Operations ---
@@ -429,9 +452,13 @@ export function WorldBookManager({ isActive = true }: { isActive?: boolean } = {
     };
 
     const exportEntry = async (entry: WorldBookEntry) => {
-        const { downloadFile } = await import("@/lib/download-utils");
-        const blob = new Blob([JSON.stringify(entry, null, 2)], { type: "application/json" });
-        await downloadFile(blob, `${entry.comment || entry.key || "worldbook-entry"}.json`);
+        const filename = `${entry.comment || entry.key || "worldbook-entry"}.json`;
+        try {
+            const blob = new Blob([JSON.stringify(entry, null, 2)], { type: "application/json" });
+            reportExport(filename, await downloadFile(blob, filename, { suppressToast: true }));
+        } catch (e) {
+            setExportNotice({ ok: false, title: "导出失败", message: `${e instanceof Error ? e.message : String(e)}` });
+        }
     };
 
     const handleEntryImportFile = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -871,6 +898,19 @@ export function WorldBookManager({ isActive = true }: { isActive?: boolean } = {
                         setConfirmDeleteTarget(null);
                     }}
                     onCancel={() => setConfirmDeleteTarget(null)}
+                />
+            )}
+
+            {exportNotice && (
+                <ConfirmDialog
+                    title={exportNotice.title}
+                    message={exportNotice.message}
+                    icon={exportNotice.ok ? Download : AlertCircle}
+                    variant={exportNotice.ok ? "default" : "danger"}
+                    confirmLabel="知道了"
+                    cancelLabel=""
+                    onConfirm={() => setExportNotice(null)}
+                    onCancel={() => setExportNotice(null)}
                 />
             )}
 
