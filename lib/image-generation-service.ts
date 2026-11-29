@@ -827,15 +827,32 @@ export async function generateImageFromConfiguredApi(params: {
     ? await normalizeReferenceImageForEdit(rawReferenceImageDataUrl, reference?.faceCrop)
     : null;
   throwIfAborted(params.signal);
-  const characterPrompt = reference?.featurePrompt?.trim() || "";
+  // 角色固定外观只在「角色出镜」时才拼进提示词。以前是无条件追加，害得纯场景
+  // （一碗汤、一间屋）的请求也一定塞进一个人；现在没勾出镜，画面只画提示词写的东西。
+  const withCharacter = params.useReferenceImage === true;
+  const characterPrompt = withCharacter ? (reference?.featurePrompt?.trim() || "") : "";
   const prompt = mergePrompt(
     characterPrompt ? `${description}\n\n【角色固定外观】${characterPrompt}` : description,
     openaiSettings.extraPrompt,
   );
 
-  const data = openaiSettings.requestMode === "direct"
-    ? await generateImageDirect({ settings: openaiSettings, prompt, referenceImageDataUrl, signal: params.signal })
-    : await generateImageViaServerOrProxy({ settings: openaiSettings, prompt, referenceImageDataUrl, signal: params.signal });
+  const request = (reference: string | null) => (openaiSettings.requestMode === "direct"
+    ? generateImageDirect({ settings: openaiSettings, prompt, referenceImageDataUrl: reference, signal: params.signal })
+    : generateImageViaServerOrProxy({ settings: openaiSettings, prompt, referenceImageDataUrl: reference, signal: params.signal }));
+
+  let usedReferenceImage = Boolean(referenceImageDataUrl);
+  let data: ImageGenerationApiResponse;
+  try {
+    data = await request(referenceImageDataUrl);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    // 带参考图走的是 /images/edits；有些中转只实现了 /images/generations，回 404/400/405。
+    // 这时只退参考图、不退人：提示词里的固定外观仍在，画面还是他。
+    if (!usedReferenceImage || !/40[045]\b/.test(message)) throw error;
+    console.warn("[ImageGen] 参考图接口不可用，改为纯文字生成：", message);
+    usedReferenceImage = false;
+    data = await request(null);
+  }
 
   throwIfAborted(params.signal);
   const mimeType = data.mimeType || "image/png";
@@ -849,7 +866,7 @@ export async function generateImageFromConfiguredApi(params: {
     blob,
     mimeType,
     prompt,
-    usedReferenceImage: Boolean(referenceImageDataUrl),
+    usedReferenceImage,
     revisedPrompt: data.revisedPrompt,
   };
 }
