@@ -95,11 +95,16 @@ function loadDataUrlImage(dataUrl: string): Promise<HTMLImageElement> {
   });
 }
 
+// 参考图送给上游前统一压到「最长边 <= 1024」再到 JPEG：
+// 原图（手机拍的 3000px PNG）转成 base64 后有十几 MB，硅基流动这类按 JSON+base64
+// 传图的通道会被直接 400 打回，而兜底又把图撤掉重发，最后用户只看到
+// "Missing required key: image"，真实原因(体积超限)被掩埋。
+const MAX_REFERENCE_EDGE = 1024;
+
 async function normalizeReferenceImageForEdit(
   dataUrl: string,
   crop?: { x: number; y: number; size: number },
 ): Promise<string> {
-  if (!crop && dataUrlMimeType(dataUrl) === "image/png") return dataUrl;
   if (typeof document === "undefined") return dataUrl;
 
   try {
@@ -117,19 +122,32 @@ async function normalizeReferenceImageForEdit(
     const sourceY = crop
       ? Math.round(Math.max(0, Math.min(height - sourceSize, crop.y * height)))
       : 0;
-    canvas.width = crop ? sourceSize : width;
-    canvas.height = crop ? sourceSize : height;
+    const srcW = crop ? sourceSize : width;
+    const srcH = crop ? sourceSize : height;
+    const scale = Math.min(1, MAX_REFERENCE_EDGE / Math.max(srcW, srcH));
+    canvas.width = Math.max(1, Math.round(srcW * scale));
+    canvas.height = Math.max(1, Math.round(srcH * scale));
     const context = canvas.getContext("2d");
     if (!context) return dataUrl;
+    context.imageSmoothingEnabled = true;
+    context.imageSmoothingQuality = "high";
     if (crop) {
-      context.drawImage(image, sourceX, sourceY, sourceSize, sourceSize, 0, 0, sourceSize, sourceSize);
+      context.drawImage(image, sourceX, sourceY, sourceSize, sourceSize, 0, 0, canvas.width, canvas.height);
     } else {
-      context.drawImage(image, 0, 0, width, height);
+      context.drawImage(image, 0, 0, canvas.width, canvas.height);
     }
-    return canvas.toDataURL("image/png");
+    const jpeg = canvas.toDataURL("image/jpeg", 0.86);
+    // 只在小图（原本就比 JPEG 更省）时保留原图，其余一律用压缩版
+    return jpeg && jpeg.length < dataUrl.length ? jpeg : dataUrl;
   } catch {
     return dataUrl;
   }
+}
+
+function dataUrlKilobytes(dataUrl: string): number {
+  const comma = dataUrl.indexOf(",");
+  const payload = comma === -1 ? dataUrl.length : dataUrl.length - comma - 1;
+  return Math.round((payload * 3) / 4 / 1024);
 }
 
 function imageExtension(mimeType: string): string {
@@ -860,6 +878,30 @@ export async function generateImageFromConfiguredApi(params: {
     ? generateImageDirect({ settings: openaiSettings, prompt, referenceImageDataUrl: reference, signal: params.signal })
     : generateImageViaServerOrProxy({ settings: openaiSettings, prompt, referenceImageDataUrl: reference, signal: params.signal }));
 
+  // 为什么勾了「角色出镜」却没把图发出去——这句要在报错里说清楚，
+  // 否则用户只会看到上游的 20015「Missing required key: image」，无从判断。
+  const referenceIssue = referenceImageDataUrl
+    ? ""
+    : !params.useReferenceImage
+      ? "这次生成没有勾「角色出镜」"
+      : !reference
+        ? "这个角色没有配置参考图"
+        : reference.enabled === false
+          ? "该角色的参考图被关掉了"
+          : !reference.assetId
+            ? "该角色还没有上传参考图"
+            : "参考图文件在本地丢了（重新上传一次参考图即可恢复）";
+
+  // 编辑模型（Qwen-Image-Edit 等）必须吃图，纯文字请求一定 400。
+  // 与其发出去白挨一次错误、再被兜底逻辑掩埋，不如当场说清楚。
+  const modelRequiresImage = /edit/i.test(openaiSettings.model);
+  if (modelRequiresImage && !referenceImageDataUrl) {
+    throw new Error(
+      `当前模型 ${openaiSettings.model} 必须带参考图：${referenceIssue || "没取到参考图"}。` +
+      `请勾选「角色出镜」，或把生图模型换成文生图模型（如 Qwen/Qwen-Image）。`,
+    );
+  }
+
   let usedReferenceImage = Boolean(referenceImageDataUrl);
   let data: ImageGenerationApiResponse;
   try {
@@ -869,6 +911,11 @@ export async function generateImageFromConfiguredApi(params: {
     // 带参考图走的是 /images/edits；有些中转只实现了 /images/generations，回 404/400/405。
     // 这时只退参考图、不退人：提示词里的固定外观仍在，画面还是他。
     if (!usedReferenceImage || !/40[045]\b/.test(message)) throw error;
+    // 编辑模型撤图重发也必失败（它本来就不接受纯文字），别让兜底把真实错误吞掉。
+    if (modelRequiresImage) {
+      const kb = referenceImageDataUrl ? dataUrlKilobytes(referenceImageDataUrl) : 0;
+      throw new Error(`参考图已随请求发出（约 ${kb} KB），上游仍拒绝：${message}`);
+    }
     console.warn("[ImageGen] 参考图接口不可用，改为纯文字生成：", message);
     usedReferenceImage = false;
     data = await request(null);
