@@ -145,6 +145,11 @@ function normalizeBaseUrl(baseUrl: string): string {
     .replace(/\/images$/i, "");
 }
 
+/** 硅基流动（siliconflow.cn）的图生图接口形状与 OpenAI 不同,要单独适配。 */
+function isSiliconFlowUrl(baseUrl: string): boolean {
+  return /siliconflow(\.[a-z]{2,3})?/i.test(baseUrl || "");
+}
+
 function buildImageUrl(baseUrl: string, mode: "generations" | "edits"): string {
   const trimmed = baseUrl.trim().replace(/\/+$/, "");
   if (/\/images\/(?:generations|edits)$/i.test(trimmed)) {
@@ -347,12 +352,27 @@ async function generateImageDirect(params: {
   const { settings, prompt, referenceImageDataUrl, signal, proxyBaseUrl } = params;
   throwIfAborted(signal);
   const hasReference = Boolean(referenceImageDataUrl);
-  const url = buildImageUrl(proxyBaseUrl || settings.baseUrl, hasReference ? "edits" : "generations");
+  const upstreamBase = proxyBaseUrl || settings.baseUrl;
+  // 硅基流动没有 /images/edits：图生图也走 generations,多传一个 image 字段(base64 或 URL),
+  // 尺寸字段叫 image_size；带图的编辑模型(Qwen-Image-Edit)不接受尺寸,尺寸跟随输入图。
+  const siliconflow = isSiliconFlowUrl(upstreamBase);
+  const url = buildImageUrl(upstreamBase, siliconflow || !hasReference ? "generations" : "edits");
   const headers: Record<string, string> = { Authorization: `Bearer ${settings.apiKey}` };
   if (proxyBaseUrl) headers["x-upstream-base-url"] = normalizeBaseUrl(settings.baseUrl);
   let body: BodyInit;
 
-  if (hasReference) {
+  if (siliconflow) {
+    headers["Content-Type"] = "application/json";
+    const size = (settings.size || "").trim();
+    body = JSON.stringify({
+      model: settings.model,
+      prompt,
+      batch_size: 1,
+      ...(!hasReference && size && size !== "auto"
+        ? { image_size: size.replace(/×/g, "x").toLowerCase() } : {}),
+      ...(hasReference && referenceImageDataUrl ? { image: referenceImageDataUrl } : {}),
+    });
+  } else if (hasReference) {
     const converted = dataUrlToBlob(referenceImageDataUrl || "");
     if (!converted) throw new Error("参考图格式无效");
     const form = new FormData();
