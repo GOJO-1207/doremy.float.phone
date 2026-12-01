@@ -122,10 +122,17 @@ function record(id: string, kind: AttribKind, ms: number | null, start: number, 
  * 做法：先算出第一帧的「文件:行:列」，把开头所有同位置的帧都跳过去，
  * 剩下的第一个非框架帧才是真正的注册点。
  */
-function frameSig(line: string): string {
+function framePos(line: string): { file: string; col: number } | null {
     const m = /([^()\s]+):(\d+):(\d+)\)?$/.exec(line);
-    return m ? `${m[1]}:${m[2]}:${m[3]}` : line;
+    return m ? { file: m[1], col: Number(m[3]) } : null;
 }
+
+/**
+ * 包装层和调用方可能压缩进同一个 chunk，只能按「列位置离我多远」来分。
+ * 实测本项目的包装层只占一两百个字符，业务代码最近的也在 30 万列外，
+ * 所以 4000 列足够把它们分开，又不会误伤同一 chunk 里的业务定时器。
+ */
+const OWN_WINDOW_COLS = 4000;
 
 const FRAMEWORK_HINTS = [
     "perf-probe",
@@ -156,10 +163,13 @@ function parseOrigin(kind: AttribKind): string {
         .filter(Boolean);
     if (raw.length === 0) return `未标注-${kind}`;
 
-    const ownSig = frameSig(raw[0]);
+    const own = framePos(raw[0]);
     const frames: string[] = [];
     for (const line of raw) {
-        if (frames.length === 0 && frameSig(line) === ownSig) continue;
+        if (frames.length === 0 && own) {
+            const pos = framePos(line);
+            if (pos && pos.file === own.file && Math.abs(pos.col - own.col) <= OWN_WINDOW_COLS) continue;
+        }
         if (FRAMEWORK_HINTS.some(h => line.includes(h))) {
             if (frames.length === 0) continue;
             break;
