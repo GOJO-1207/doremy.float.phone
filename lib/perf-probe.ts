@@ -16,10 +16,10 @@ const SAMPLE_KEY = "float:perf-probe:samples:v1";
 const META_KEY = "float:perf-probe:meta:v1";
 const AUTO_KEY = "float:perf-probe:auto";
 
+export const PERF_PROBE_VERSION = "probe-1";
 export const PERF_SAMPLE_INTERVAL_MS = 5000;
 const MAX_SAMPLES = 2160; // 5s × 2160 ≈ 3 小时
 const MAX_EVENTS = 240;
-const MAX_LONG_TASKS = 200;
 
 export type PerfSample = {
     /** 采样时刻（epoch ms） */
@@ -153,8 +153,6 @@ function takeSample() {
     if (now - state.lastPersistAt > 30000) persist();
 }
 
-const SAMPLE_READ_CHUNK = 24;
-
 /** 把样本分块写进 localStorage；写入本身也做节流，避免探针自己造成卡顿。 */
 function persist() {
     if (typeof localStorage === "undefined") return;
@@ -173,7 +171,6 @@ function persist() {
         }));
     } catch {
         // 配额满或隐私模式：探针不能因此影响主流程
-        void SAMPLE_READ_CHUNK;
     }
 }
 
@@ -326,7 +323,6 @@ export function installPerfProbeListeners() {
                             kind: "longtask",
                             detail: `${Math.round(entry.duration)}ms`,
                         });
-                        void MAX_LONG_TASKS;
                     }
                 }
             });
@@ -400,6 +396,7 @@ export function getPerfSummary(): PerfSummary {
 
 export function getPerfProbePayload() {
     return {
+        probeVersion: PERF_PROBE_VERSION,
         exportedAt: new Date().toISOString(),
         env: collectEnvMeta(),
         summary: getPerfSummary(),
