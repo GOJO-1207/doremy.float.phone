@@ -170,11 +170,15 @@ export function PerfProbeSettings() {
                             <div className="flex items-center justify-between gap-3">
                                 <span className="menu-label font-semibold truncate">{row.id}</span>
                                 <span className="menu-desc !mt-0 shrink-0">
-                                    {row.intervalMs ? `每 ${Math.round(row.intervalMs / 1000)} 秒` : row.kind}
+                                    {row.intervalMs === null
+                                        ? "一次性"
+                                        : row.intervalMs >= 1000
+                                            ? `每 ${Math.round(row.intervalMs / 1000)} 秒`
+                                            : `每 ${row.intervalMs} ms`}
                                 </span>
                             </div>
                             <span className="menu-desc ts-13 !mt-0">
-                                跑 {row.count} 次 · 均 {row.avgMs} ms · 峰值 {row.maxMs} ms · 判为阻塞 {row.blockedMs} ms
+                                跑 {row.count} 次 · 均 {row.avgMs} ms · 单次最长 {row.maxMs} ms · 判为阻塞 {row.blockedMs} ms
                             </span>
                         </div>
                     ))
@@ -211,11 +215,12 @@ export function PerfProbeSettings() {
 
             <div className="g-card">
                 <span className="menu-desc ts-13 leading-relaxed !mt-0">
-                    1. 点「开始采样」，正常用一会儿（让堆先涨起来）。
-                    {"\n"}2. 把 App 丢后台，放一到两小时，其间别清后台。
-                    {"\n"}3. 回到前台，先别急着操作，等一分钟让探针补点；然后正常滑一滑聊天、打几个字。
-                    {"\n"}4. 点「导出日志」，把 JSON 发给阿砚。
-                    {"\n"}5. 对照实验：清一次后台重进，同样再导一份，两份一比就知道是不是进程累积的锅。
+                    1. 点「开始采样」（如果显示「正在采样」就不用点）。
+                    {"\n"}2. 正常用十几分钟：多滑聊天、切几个页面、打几个字。
+                    {"\n"}3. 把 App 丢后台，放半小时以上，其间别清后台。
+                    {"\n"}4. 回前台再正常用十分钟，留意哪一下发黏。
+                    {"\n"}5. 点「导出日志」，把 JSON 发给阿砚。
+                    {"\n"}6. 想对照就再来一次：清后台重进，用十分钟导第二份。
                 </span>
             </div>
 

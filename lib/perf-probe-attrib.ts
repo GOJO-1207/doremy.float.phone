@@ -339,7 +339,7 @@ export function getAttribReport(limit = 60) {
             count: s.count,
             totalMs: Math.round(s.totalMs),
             avgMs: Math.round((s.totalMs / Math.max(1, s.count)) * 10) / 10,
-            maxMs: Math.round(s.maxMs),
+            maxMs: Math.ceil(s.maxMs),
             over200: s.over200,
             blockedMs: Math.round(s.blockedMs),
             hint: s.hint,
