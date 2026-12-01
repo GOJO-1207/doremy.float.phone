@@ -409,6 +409,9 @@ export function getPerfSummary(): PerfSummary {
 }
 
 export function getPerfProbePayload() {
+    // 导出前先落一次盘：让 localStorage 里的 meta/events 与导出的内容一致，
+    // 万一导出中断，本地也还留着最近的一份
+    persist();
     return {
         probeVersion: PERF_PROBE_VERSION,
         exportedAt: new Date().toISOString(),

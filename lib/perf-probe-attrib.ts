@@ -38,7 +38,7 @@ type AttribStat = {
     hint: string;
 };
 
-type Tick = { s: number; e: number; id: string };
+type Tick = { s: number; e: number; id: string; key: string };
 
 const MAX_TICKS = 600;
 const rings: (Tick | undefined)[] = new Array<Tick | undefined>(MAX_TICKS);
@@ -49,6 +49,8 @@ const stats = new Map<string, AttribStat>();
 const hintCache = new Map<string, string>();
 
 let enabled = false;
+/** 定时器是否已经包上「计时外壳」。包上之后即使没开采样也不再额外抓堆栈。 */
+let armed = false;
 let overheadMs = 0;
 /** 注册时抓堆栈是有成本的，给它一个预算，超了就不再抓（宁可少标注，也不让探针自己变卡） */
 let regBudget = 5000;
@@ -84,8 +86,12 @@ function forEachTick(fn: (t: Tick) => void) {
 }
 
 function record(id: string, kind: AttribKind, ms: number | null, start: number, end: number) {
+    if (!enabled) return;
     const dur = end - start;
-    let st = stats.get(id);
+    // 同一个调用点可能有多种间隔（比如同一个 helper 被 120ms 和 30s 各调一次），
+    // 分开记，否则「每个几秒」这类信息会被均值糊掉
+    const key = `${id}|${kind}|${ms ?? "-"}`;
+    let st = stats.get(key);
     if (!st) {
         st = {
             id,
@@ -98,13 +104,13 @@ function record(id: string, kind: AttribKind, ms: number | null, start: number, 
             blockedMs: 0,
             hint: hintCache.get(id) || "",
         };
-        stats.set(id, st);
+        stats.set(key, st);
     }
     st.count += 1;
     st.totalMs += dur;
     if (dur > st.maxMs) st.maxMs = dur;
     if (dur >= 200) st.over200 += 1;
-    pushTick({ s: start, e: end, id });
+    pushTick({ s: start, e: end, id, key });
 }
 
 /** 从堆栈里取出「第一个非框架帧」当注册点标识。生产包里它是 chunk 名 + 行列号。 */
@@ -159,22 +165,25 @@ export function attributeLongTask(startTime: number, duration: number): string {
     if (!enabled) return "";
     const end = startTime + duration;
     const lo = startTime - 200;
-    const hits = new Map<string, number>();
+    const hits = new Map<string, { ms: number; id: string; key: string }>();
     forEachTick(t => {
         if (t.e < lo || t.s > end) return;
         const overlap = Math.min(t.e, end) - Math.max(t.s, lo);
-        if (overlap > 0) hits.set(t.id, (hits.get(t.id) || 0) + overlap);
+        if (overlap <= 0) return;
+        const prev = hits.get(t.key);
+        if (prev) prev.ms += overlap;
+        else hits.set(t.key, { ms: overlap, id: t.id, key: t.key });
     });
     if (hits.size === 0) return "";
-    const sorted = [...hits.entries()].sort((a, b) => b[1] - a[1]).slice(0, 2);
-    for (const [id, ms] of sorted) {
-        const st = stats.get(id);
-        if (st) st.blockedMs += ms;
+    const sorted = [...hits.values()].sort((a, b) => b.ms - a.ms).slice(0, 2);
+    for (const hit of sorted) {
+        const st = stats.get(hit.key);
+        if (st) st.blockedMs += hit.ms;
     }
     return sorted
-        .map(([id, ms]) => {
-            const short = id.length > 28 ? `${id.slice(0, 26)}…` : id;
-            return `${short}(${Math.round(ms)}ms)`;
+        .map(hit => {
+            const short = hit.id.length > 28 ? `${hit.id.slice(0, 26)}…` : hit.id;
+            return `${short}(${Math.round(hit.ms)}ms)`;
         })
         .join(" ");
 }
@@ -241,18 +250,29 @@ function removeBridge() {
     }
 }
 
+/**
+ * 只把定时器包上，不开始记数。
+ * 必须在 App 启动阶段调用：追问轮询（3s）、现实桥、查岗这些定时器都是在启动时
+ * 注册的，等到用户点「开始采样」才包，它们早就注册完，永远归因不到。
+ */
+export function armAttribution() {
+    if (armed || typeof window === "undefined") return;
+    armed = true;
+    patchTimers();
+}
+
 export function enableAttribution() {
-    if (enabled || typeof window === "undefined") return;
+    if (typeof window === "undefined") return;
+    if (!armed) armAttribution();
     enabled = true;
     installBridge();
-    patchTimers();
 }
 
 export function disableAttribution() {
     if (!enabled) return;
     enabled = false;
     removeBridge();
-    restoreTimers();
+    // 外壳留着：重新开始采样时，启动期注册的老定时器还能继续被记到
 }
 
 export function isAttributionEnabled(): boolean {
@@ -271,7 +291,7 @@ export function resetAttribution() {
 
 export function getAttribReport(limit = 60) {
     const rows: AttribRow[] = [...stats.values()]
-        .filter(s => s.count > 0 && (s.totalMs >= 10 || s.over200 > 0))
+        .filter(s => s.count > 0 && (s.totalMs >= 5 || s.count >= 3 || s.over200 > 0))
         .sort((a, b) => (b.blockedMs - a.blockedMs) || (b.totalMs - a.totalMs))
         .slice(0, limit)
         .map(s => ({
@@ -299,4 +319,14 @@ export function getAttribReport(limit = 60) {
 /** 面板用：只取前几条，避免每两秒重算一大坨 */
 export function getTopBlockers(limit = 4): AttribRow[] {
     return getAttribReport(limit).rows;
+}
+
+// 只要这台设备开过探针（auto 标记还在），模块一加载就把定时器包上。
+// 没开过的设备完全不受影响：patchTimers 不会被调用。
+if (typeof window !== "undefined" && typeof localStorage !== "undefined") {
+    try {
+        if (localStorage.getItem("float:perf-probe:auto") === "1") armAttribution();
+    } catch {
+        /* 隐私模式读不到就跳过，不影响正常的开始采样流程 */
+    }
 }
