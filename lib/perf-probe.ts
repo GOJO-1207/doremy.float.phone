@@ -18,12 +18,17 @@ import {
     getAttribReport,
     resetAttribution,
 } from "./perf-probe-attrib";
+import {
+    installInteractionTracking,
+    snapshotLongTaskContext,
+    uninstallInteractionTracking,
+} from "./perf-probe-context";
 
 const SAMPLE_KEY = "float:perf-probe:samples:v1";
 const META_KEY = "float:perf-probe:meta:v1";
 const AUTO_KEY = "float:perf-probe:auto";
 
-export const PERF_PROBE_VERSION = "probe-2";
+export const PERF_PROBE_VERSION = "probe-3";
 export const PERF_SAMPLE_INTERVAL_MS = 5000;
 const MAX_SAMPLES = 2160; // 5s × 2160 ≈ 3 小时
 const MAX_EVENTS = 240;
@@ -71,6 +76,8 @@ type PerfProbeState = {
     frameTimes: number[];
     longTasks: number;
     longTaskMs: number;
+    /** 按前台界面聚合的长任务：界面名 → 次数与累计耗时 */
+    longTaskByApp: Record<string, { count: number; ms: number }>;
     lastPersistAt: number;
     rafId: number | null;
     lastFrameAt: number;
@@ -85,6 +92,7 @@ const state: PerfProbeState = {
     frameTimes: [],
     longTasks: 0,
     longTaskMs: 0,
+    longTaskByApp: {},
     lastPersistAt: 0,
     rafId: null,
     lastFrameAt: 0,
@@ -224,6 +232,7 @@ export function startPerfProbe(options: { auto?: boolean } = {}) {
     }
     state.running = true;
     enableAttribution();
+    installInteractionTracking();
     pushEvent("start", options.auto ? "auto" : "manual");
     state.stopTimer = bgSetInterval(takeSample, PERF_SAMPLE_INTERVAL_MS, "探针-采样");
     startFrameLoop();
@@ -244,6 +253,7 @@ export function stopPerfProbe() {
     }
     state.lastFrameAt = 0;
     disableAttribution();
+    uninstallInteractionTracking();
     pushEvent("stop");
     persist();
 }
@@ -254,6 +264,7 @@ export function clearPerfProbeData() {
     state.startedAt = state.running ? Date.now() : 0;
     state.longTasks = 0;
     state.longTaskMs = 0;
+    state.longTaskByApp = {};
     resetAttribution();
     try {
         localStorage.removeItem(SAMPLE_KEY);
@@ -327,14 +338,35 @@ export function installPerfProbeListeners() {
                 for (const entry of list.getEntries()) {
                     state.longTasks += 1;
                     state.longTaskMs += entry.duration;
+                    if (entry.duration < 100) continue;
+                    // 上下文：长任务结束时前台是哪个界面、离上次操作多久、DOM 多大。
+                    // 只统计 >=100ms 的，避免每次长任务都读一遍 DOM 反而加重负担。
+                    const endedAt = Math.round(entry.startTime + entry.duration + performance.timeOrigin);
+                    const ctx = snapshotLongTaskContext(endedAt);
+                    const bucket = state.longTaskByApp[ctx.app] ?? { count: 0, ms: 0 };
+                    bucket.count += 1;
+                    bucket.ms += entry.duration;
+                    state.longTaskByApp[ctx.app] = bucket;
                     if (state.events.length < MAX_EVENTS && entry.duration >= 200) {
                         // 归因：这段时间里哪些定时器在跑（探针未开时返回空串）
                         const suspects = attributeLongTask(entry.startTime, entry.duration);
                         state.events.push({
                             t: Math.round(entry.startTime + performance.timeOrigin),
                             kind: "longtask",
-                            detail: `${Math.round(entry.duration)}ms${suspects ? ` ← ${suspects}` : ""}`,
+                            detail: `${Math.round(entry.duration)}ms | ${ctx.label}${suspects ? ` ← ${suspects}` : ""}`,
                         });
+                        continue;
+                    }
+                    // 事件位满了也要留一条摘要，否则只看得到"最近 240 条"，丢界面信息
+                    if (entry.duration >= 1000) {
+                        state.events.push({
+                            t: Math.round(entry.startTime + performance.timeOrigin),
+                            kind: "longtask-big",
+                            detail: `${Math.round(entry.duration)}ms | ${ctx.label}`,
+                        });
+                        if (state.events.length > MAX_EVENTS) {
+                            state.events.splice(0, state.events.length - MAX_EVENTS);
+                        }
                     }
                 }
             });
@@ -408,6 +440,26 @@ export function getPerfSummary(): PerfSummary {
     };
 }
 
+export type LongTaskAppRow = {
+    /** 前台界面名，桌面时为"桌面" */
+    app: string;
+    count: number;
+    totalMs: number;
+    avgMs: number;
+};
+
+/** 按界面聚合的长任务排行（只统计 >=100ms 的），按累计耗时降序。 */
+export function getLongTaskByContext(): LongTaskAppRow[] {
+    return Object.entries(state.longTaskByApp)
+        .map(([app, value]) => ({
+            app,
+            count: value.count,
+            totalMs: Math.round(value.ms),
+            avgMs: value.count > 0 ? Math.round(value.ms / value.count) : 0,
+        }))
+        .sort((a, b) => b.totalMs - a.totalMs);
+}
+
 export function getPerfProbePayload() {
     // 导出前先落一次盘：让 localStorage 里的 meta/events 与导出的内容一致，
     // 万一导出中断，本地也还留着最近的一份
@@ -419,8 +471,9 @@ export function getPerfProbePayload() {
         summary: getPerfSummary(),
         events: state.events,
         attrib: getAttribReport(60),
+        longtaskByContext: getLongTaskByContext(),
         samples: state.samples,
-        note: "vis=0 为后台采样（无 rAF，故 frameP95 为 null）；heap 为 WebView 报告的 usedJSHeapSize。",
+        note: "vis=0 为后台采样（无 rAF，故 frameP95 为 null）；heap 为 WebView 报告的 usedJSHeapSize。longtaskByContext 只统计 >=100ms 的长任务，按当时前台界面聚合。",
     };
 }
 

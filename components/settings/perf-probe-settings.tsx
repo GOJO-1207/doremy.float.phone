@@ -9,6 +9,7 @@ import { Activity, Download, Play, Square, Trash2 } from "lucide-react";
 import { downloadFile } from "@/lib/download-utils";
 import {
     clearPerfProbeData,
+    getLongTaskByContext,
     getPerfProbePayload,
     getPerfSummary,
     isPerfProbeAutoStart,
@@ -17,6 +18,7 @@ import {
     setPerfProbeAutoStart,
     startPerfProbe,
     stopPerfProbe,
+    type LongTaskAppRow,
     type PerfSummary,
 } from "@/lib/perf-probe";
 import { getTopBlockers, type AttribRow } from "@/lib/perf-probe-attrib";
@@ -43,6 +45,7 @@ export function PerfProbeSettings() {
     const [auto, setAuto] = useState(false);
     const [summary, setSummary] = useState<PerfSummary | null>(null);
     const [blockers, setBlockers] = useState<AttribRow[]>([]);
+    const [byApp, setByApp] = useState<LongTaskAppRow[]>([]);
     const [exporting, setExporting] = useState(false);
     const [notice, setNotice] = useState("");
 
@@ -51,10 +54,12 @@ export function PerfProbeSettings() {
         setAuto(isPerfProbeAutoStart());
         setSummary(getPerfSummary());
         setBlockers(getTopBlockers(4));
+        setByApp(getLongTaskByContext().slice(0, 6));
         const timer = window.setInterval(() => {
             setRunning(isPerfProbeRunning());
             setSummary(getPerfSummary());
             setBlockers(getTopBlockers(4));
+            setByApp(getLongTaskByContext().slice(0, 6));
         }, 2000);
         return () => window.clearInterval(timer);
     }, []);
@@ -119,6 +124,7 @@ export function PerfProbeSettings() {
         clearPerfProbeData();
         setSummary(getPerfSummary());
         setBlockers(getTopBlockers(4));
+        setByApp(getLongTaskByContext().slice(0, 6));
         setNotice("日志已清空。");
     };
 
@@ -136,7 +142,7 @@ export function PerfProbeSettings() {
                             {running ? "正在采样" : "未在采样"}
                         </span>
                         <span className="menu-desc ts-13 leading-relaxed !mt-0">
-                            每 {intervalSeconds} 秒记一个点：JS 堆、帧间隔、长任务，以及造成长任务的定时器。后台期间也照记。
+                            每 {intervalSeconds} 秒记一个点：JS 堆、帧间隔、长任务、当时所在界面，以及造成长任务的定时器。后台期间也照记。
                         </span>
                     </div>
                 </div>
@@ -179,6 +185,30 @@ export function PerfProbeSettings() {
                             </div>
                             <span className="menu-desc ts-13 !mt-0">
                                 跑 {row.count} 次 · 均 {row.avgMs} ms · 单次最长 {row.maxMs} ms · 判为阻塞 {row.blockedMs} ms
+                            </span>
+                        </div>
+                    ))
+                )}
+            </div>
+
+            <p className="card-section-label m-0 mx-2">卡在哪个界面</p>
+
+            <div className="g-card">
+                {byApp.length === 0 ? (
+                    <span className="menu-desc ts-13 leading-relaxed !mt-0">
+                        采样后这里会按界面统计长任务，告诉你卡在聊天、桌面还是别的应用。
+                    </span>
+                ) : (
+                    byApp.map((row, index) => (
+                        <div key={row.app} className={index > 0 ? "mt-3" : ""}>
+                            <div className="flex items-center justify-between gap-3">
+                                <span className="menu-label font-semibold truncate">{row.app}</span>
+                                <span className="menu-desc !mt-0 shrink-0">
+                                    {row.count} 次 · {Math.round(row.totalMs / 100) / 10} 秒
+                                </span>
+                            </div>
+                            <span className="menu-desc ts-13 !mt-0">
+                                平均 {row.avgMs} ms 一次（只计 100 ms 以上）
                             </span>
                         </div>
                     ))
