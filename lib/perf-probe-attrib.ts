@@ -113,6 +113,29 @@ function record(id: string, kind: AttribKind, ms: number | null, start: number, 
     pushTick({ s: start, e: end, id, key });
 }
 
+/**
+ * 生产包是混淆的，堆栈里没有文件名，只能按帧的位置过滤。
+ * 抓堆栈时最上面几帧一定是我自己的包装层（parseOrigin → wrapTimer → 包装后的
+ * setTimeout），压缩后它们可能被内联成同一行的多个帧；不剥掉的话，所有定时器
+ * 都会塌缩到同一个 id 上。
+ *
+ * 做法：先算出第一帧的「文件:行:列」，把开头所有同位置的帧都跳过去，
+ * 剩下的第一个非框架帧才是真正的注册点。
+ */
+function frameSig(line: string): string {
+    const m = /([^()\s]+):(\d+):(\d+)\)?$/.exec(line);
+    return m ? `${m[1]}:${m[2]}:${m[3]}` : line;
+}
+
+const FRAMEWORK_HINTS = [
+    "perf-probe",
+    "bg-timer",
+    "node_modules/next/",
+    "react-dom",
+    "webpack/",
+    "_next/static/chunks/webpack",
+];
+
 /** 从堆栈里取出「第一个非框架帧」当注册点标识。生产包里它是 chunk 名 + 行列号。 */
 function parseOrigin(kind: AttribKind): string {
     if (regBudget <= 0) {
@@ -126,18 +149,23 @@ function parseOrigin(kind: AttribKind): string {
     } catch {
         return `未标注-${kind}`;
     }
-    const lines = stack.split("\n");
+    const raw = stack
+        .split("\n")
+        .slice(1)
+        .map(l => l.trim().replace(/^at\s+/, ""))
+        .filter(Boolean);
+    if (raw.length === 0) return `未标注-${kind}`;
+
+    const ownSig = frameSig(raw[0]);
     const frames: string[] = [];
-    for (let i = 1; i < lines.length && frames.length < 3; i += 1) {
-        const line = lines[i].trim().replace(/^at\s+/, "");
-        if (!line) continue;
-        if (line.includes("perf-probe-attrib")) continue;
-        if (line.includes("perf-probe.")) continue;
-        if (line.includes("bg-timer")) continue;
-        if (line.includes("node_modules/next/")) continue;
-        if (line.includes("react-dom")) continue;
-        if (line.includes("webpack/")) continue;
+    for (const line of raw) {
+        if (frames.length === 0 && frameSig(line) === ownSig) continue;
+        if (FRAMEWORK_HINTS.some(h => line.includes(h))) {
+            if (frames.length === 0) continue;
+            break;
+        }
         frames.push(line);
+        if (frames.length >= 3) break;
     }
     if (frames.length === 0) return `未标注-${kind}`;
     const top = frames[0].replace(/\)$/, "");
