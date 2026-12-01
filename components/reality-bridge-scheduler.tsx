@@ -72,13 +72,13 @@ export function RealityBridgeScheduler() {
       cancelTimer = bgSetTimeout(async () => {
         await pollOnce();
         schedule();
-      }, Math.max(10, seconds) * 1000);
+      }, Math.max(10, seconds) * 1000, "现实桥-轮询");
     };
 
     const cancelStartDelay = bgSetTimeout(() => {
       void pollOnce();
       schedule();
-    }, 2000);
+    }, 2000, "现实桥-首轮");
 
     // iOS PWA 从后台恢复时 focus 不一定触发，visibilitychange/pageshow 兜底：
     // 一回到小手机就立刻收取积压事件

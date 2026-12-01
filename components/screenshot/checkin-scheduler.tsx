@@ -144,13 +144,13 @@ export function CheckInScheduler() {
       cancelTimer = bgSetTimeout(async () => {
         await scan();
         schedule();
-      }, SCAN_INTERVAL_MS);
+      }, SCAN_INTERVAL_MS, "查岗-扫描");
     };
 
     const cancelFirstScan = bgSetTimeout(() => {
       void scan();
       schedule();
-    }, FIRST_SCAN_DELAY_MS);
+    }, FIRST_SCAN_DELAY_MS, "查岗-首扫");
 
     // 回到前台立刻补一次：后台期间定时器被冻结，该触发的那几次就靠这一刻补上。
     // 与查岗「不做隐蔽触发」的约定不冲突——这里只是把已经到点的补上，

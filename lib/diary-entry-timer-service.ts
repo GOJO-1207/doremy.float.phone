@@ -134,7 +134,7 @@ export function startDiaryEntryTimerService(): void {
   if (typeof window === "undefined" || stopInterval) return;
   stopInterval = bgSetInterval(() => {
     void runDiaryEntryTimerCheck();
-  }, CHECK_INTERVAL_MS);
+  }, CHECK_INTERVAL_MS, "日记定时-检查");
   document.addEventListener("visibilitychange", handleVisibilityChange);
   window.addEventListener(DIARY_ENTRY_TIMER_SETTINGS_UPDATED_EVENT, handleSettingsUpdated);
   void runDiaryEntryTimerCheck();

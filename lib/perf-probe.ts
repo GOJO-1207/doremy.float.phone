@@ -11,12 +11,19 @@
 // 数据只留在本机：存 localStorage（节流写入），可一键导出成 JSON 发给阿砚。
 
 import { bgSetInterval } from "./bg-timer";
+import {
+    attributeLongTask,
+    disableAttribution,
+    enableAttribution,
+    getAttribReport,
+    resetAttribution,
+} from "./perf-probe-attrib";
 
 const SAMPLE_KEY = "float:perf-probe:samples:v1";
 const META_KEY = "float:perf-probe:meta:v1";
 const AUTO_KEY = "float:perf-probe:auto";
 
-export const PERF_PROBE_VERSION = "probe-1";
+export const PERF_PROBE_VERSION = "probe-2";
 export const PERF_SAMPLE_INTERVAL_MS = 5000;
 const MAX_SAMPLES = 2160; // 5s × 2160 ≈ 3 小时
 const MAX_EVENTS = 240;
@@ -216,8 +223,9 @@ export function startPerfProbe(options: { auto?: boolean } = {}) {
         restoreSamples();
     }
     state.running = true;
+    enableAttribution();
     pushEvent("start", options.auto ? "auto" : "manual");
-    state.stopTimer = bgSetInterval(takeSample, PERF_SAMPLE_INTERVAL_MS);
+    state.stopTimer = bgSetInterval(takeSample, PERF_SAMPLE_INTERVAL_MS, "探针-采样");
     startFrameLoop();
     takeSample();
     persist();
@@ -235,6 +243,7 @@ export function stopPerfProbe() {
         state.rafId = null;
     }
     state.lastFrameAt = 0;
+    disableAttribution();
     pushEvent("stop");
     persist();
 }
@@ -245,6 +254,7 @@ export function clearPerfProbeData() {
     state.startedAt = state.running ? Date.now() : 0;
     state.longTasks = 0;
     state.longTaskMs = 0;
+    resetAttribution();
     try {
         localStorage.removeItem(SAMPLE_KEY);
         localStorage.removeItem(META_KEY);
@@ -318,10 +328,12 @@ export function installPerfProbeListeners() {
                     state.longTasks += 1;
                     state.longTaskMs += entry.duration;
                     if (state.events.length < MAX_EVENTS && entry.duration >= 200) {
+                        // 归因：这段时间里哪些定时器在跑（探针未开时返回空串）
+                        const suspects = attributeLongTask(entry.startTime, entry.duration);
                         state.events.push({
                             t: Math.round(entry.startTime + performance.timeOrigin),
                             kind: "longtask",
-                            detail: `${Math.round(entry.duration)}ms`,
+                            detail: `${Math.round(entry.duration)}ms${suspects ? ` ← ${suspects}` : ""}`,
                         });
                     }
                 }
@@ -350,6 +362,7 @@ export type PerfSummary = {
     foregroundFrameP95Median: number | null;
     peakFrameP95: number | null;
     longTasks: number;
+    longTaskMs: number;
     totalBackgroundSeconds: number;
 };
 
@@ -390,6 +403,7 @@ export function getPerfSummary(): PerfSummary {
         foregroundFrameP95Median: median(frameP95s),
         peakFrameP95: frameP95s.length > 0 ? Math.max(...frameP95s) : null,
         longTasks: state.longTasks,
+        longTaskMs: Math.round(state.longTaskMs),
         totalBackgroundSeconds: backgroundSeconds,
     };
 }
@@ -401,6 +415,7 @@ export function getPerfProbePayload() {
         env: collectEnvMeta(),
         summary: getPerfSummary(),
         events: state.events,
+        attrib: getAttribReport(60),
         samples: state.samples,
         note: "vis=0 为后台采样（无 rAF，故 frameP95 为 null）；heap 为 WebView 报告的 usedJSHeapSize。",
     };

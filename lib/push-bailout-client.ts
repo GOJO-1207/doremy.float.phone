@@ -154,7 +154,7 @@ export function startBailoutHeartbeat(triggerKey: string): () => void {
             body: JSON.stringify({ triggerKey }),
         }).catch(() => undefined);
     };
-    return bgSetInterval(beat, HEARTBEAT_INTERVAL_MS);
+    return bgSetInterval(beat, HEARTBEAT_INTERVAL_MS, "推送兜底-心跳");
 }
 
 export type ReplyBailoutHandle = { settle: () => void };
@@ -560,7 +560,7 @@ export async function armIdleReconnectBailout(rule: IdleReconnectRule): Promise<
         // 必须用后台安全的计时器：window.setTimeout 在 WebView 进后台后被冻结，
         // 这个补扫永远不执行，于是服务端续排的旧链尾巴漏网，和新链并存多发一轮
         //（实测同规则 2 分半内跑出 6 单）。Worker 计时器不受后台冻结影响。
-        bgSetTimeout(() => void cancelBailoutPrefix(`idle:${rule.id}:`, triggerKey), 10_000);
+        bgSetTimeout(() => void cancelBailoutPrefix(`idle:${rule.id}:`, triggerKey), 10_000, "推送兜底-补扫");
         return { ok: true };
     } catch (err) {
         console.warn("[PushBailout] idle reconnect arm failed:", err);
@@ -759,7 +759,7 @@ export function installScheduledBailoutRefresher(): void {
     window.addEventListener("chat-call-ended", () => { void refreshScheduledBailouts(); });
     window.setTimeout(() => { void refreshScheduledBailouts(); }, 3_000);
     // arm* 内部按 triggerKey 幂等覆盖，重复巡检只是覆盖同一行，代价极低。
-    bgSetInterval(() => { void refreshScheduledBailouts(); }, 10 * 60_000);
+    bgSetInterval(() => { void refreshScheduledBailouts(); }, 10 * 60_000, "推送兜底-巡检");
 }
 
 /**

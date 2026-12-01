@@ -1426,7 +1426,7 @@ function dispatchMomentsUpdated(): void {
 function startReactionPoll() {
     if (cancelReactionPoll) return;
     pollPendingReactions();                                   // fire immediately on start
-    cancelReactionPoll = bgSetInterval(pollPendingReactions, 30000);
+    cancelReactionPoll = bgSetInterval(pollPendingReactions, 30000, "朋友圈-反应轮询");
 }
 
 function stopReactionPoll() {

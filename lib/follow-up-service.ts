@@ -126,7 +126,7 @@ export function startFollowUpService() {
     if (stopInterval) return; // already running
     console.log("[FollowUp] Service started, polling every", POLL_INTERVAL_MS, "ms");
     extendScheduledOutboxGrace();
-    stopInterval = bgSetInterval(pollSchedules, POLL_INTERVAL_MS);
+    stopInterval = bgSetInterval(pollSchedules, POLL_INTERVAL_MS, "追问-轮询");
     if (typeof window !== "undefined") {
         periodCareUpdateHandler = () => {
             lastPeriodCarePollAt = 0;
@@ -271,7 +271,7 @@ export function cancelFollowUp(sessionId: string) {
 function delay(ms: number): Promise<void> {
     // Worker 定时器：iOS 后台会冻结主线程 setTimeout，逐条弹出的间隔若用它，
     // 多气泡回复的保存流程会卡在后台直到回前台
-    return new Promise<void>(resolve => { bgSetTimeout(resolve, ms); });
+    return new Promise<void>(resolve => { bgSetTimeout(resolve, ms, "追问-气泡间隔"); });
 }
 
 async function dispatchBackgroundMessagesOneByOne(sessionId: string, messages: ChatMessage[], immediate = false) {
@@ -1199,7 +1199,7 @@ export async function parseAndSaveResponse(
                     ...(isGroup ? { isGroup: true } : {}),
                 });
                 sendBrowserNotification(charName, { body: partBody(part).slice(0, 60), icon: avatar || undefined });
-            }, index * BACKGROUND_MESSAGE_STAGGER_MS);
+            }, index * BACKGROUND_MESSAGE_STAGGER_MS, "推送-多气泡间隔");
         });
     }
 

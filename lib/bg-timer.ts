@@ -8,7 +8,23 @@ type TimerRecord = {
     repeat: boolean;
     dueAt: number;
     nativeId: ReturnType<typeof setTimeout> | null;
+    /** 注册处写的名字，供性能探针归因用；不影响定时器行为 */
+    origin: string;
 };
+
+/** 性能探针在全局挂的钩子；探针没开时这里是 undefined，走原始调用，零开销。 */
+type PerfTickBridge = {
+    run: (id: string, kind: "bg-interval" | "bg-timeout", ms: number | null, fn: () => void) => void;
+};
+
+function runCallback(record: TimerRecord): void {
+    const bridge = (globalThis as { __floatPerfAttrib?: PerfTickBridge }).__floatPerfAttrib;
+    if (!bridge) {
+        record.callback();
+        return;
+    }
+    bridge.run(record.origin, record.repeat ? "bg-interval" : "bg-timeout", record.ms, record.callback);
+}
 
 let worker: Worker | null = null;
 const timers = new Map<string, TimerRecord>();
@@ -25,7 +41,7 @@ function scheduleNative(id: string, delay: number): void {
         current.nativeId = null;
         if (!current.repeat) timers.delete(id);
         try {
-            current.callback();
+            runCallback(current);
         } finally {
             if (current.repeat && timers.has(id) && !worker) {
                 scheduleNative(id, current.ms);
@@ -56,7 +72,7 @@ function ensureWorker(): Worker | null {
             if (!record) return;
             if (!record.repeat) timers.delete(String(e.data.id));
             record.dueAt = record.repeat ? Date.now() + record.ms : 0;
-            record.callback();
+            runCallback(record);
         };
         created.onerror = () => recoverWorkerTimers(created);
         return created;
@@ -65,7 +81,7 @@ function ensureWorker(): Worker | null {
     }
 }
 
-function startTimer(callback: () => void, ms: number, repeat: boolean): () => void {
+function startTimer(callback: () => void, ms: number, repeat: boolean, label?: string): () => void {
     const id = `bgt_${++idCounter}`;
     const duration = Math.max(0, Number.isFinite(ms) ? ms : 0);
     const record: TimerRecord = {
@@ -74,6 +90,7 @@ function startTimer(callback: () => void, ms: number, repeat: boolean): () => vo
         repeat,
         dueAt: Date.now() + duration,
         nativeId: null,
+        origin: label || "bg-未标注",
     };
     timers.set(id, record);
 
@@ -103,13 +120,13 @@ function startTimer(callback: () => void, ms: number, repeat: boolean): () => vo
 }
 
 /** setInterval that survives background tab throttling while the Worker is alive. */
-export function bgSetInterval(callback: () => void, ms: number): () => void {
-    return startTimer(callback, ms, true);
+export function bgSetInterval(callback: () => void, ms: number, label?: string): () => void {
+    return startTimer(callback, ms, true, label);
 }
 
 /** setTimeout that survives background tab throttling while the Worker is alive. */
-export function bgSetTimeout(callback: () => void, ms: number): () => void {
-    return startTimer(callback, ms, false);
+export function bgSetTimeout(callback: () => void, ms: number, label?: string): () => void {
+    return startTimer(callback, ms, false, label);
 }
 
 /** Promise delay backed by the worker timer, with optional abort support. */

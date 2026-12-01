@@ -19,6 +19,7 @@ import {
     stopPerfProbe,
     type PerfSummary,
 } from "@/lib/perf-probe";
+import { getTopBlockers, type AttribRow } from "@/lib/perf-probe-attrib";
 
 function formatDuration(seconds: number): string {
     if (seconds < 60) return `${Math.round(seconds)} 秒`;
@@ -41,6 +42,7 @@ export function PerfProbeSettings() {
     const [running, setRunning] = useState(false);
     const [auto, setAuto] = useState(false);
     const [summary, setSummary] = useState<PerfSummary | null>(null);
+    const [blockers, setBlockers] = useState<AttribRow[]>([]);
     const [exporting, setExporting] = useState(false);
     const [notice, setNotice] = useState("");
 
@@ -48,9 +50,11 @@ export function PerfProbeSettings() {
         setRunning(isPerfProbeRunning());
         setAuto(isPerfProbeAutoStart());
         setSummary(getPerfSummary());
+        setBlockers(getTopBlockers(4));
         const timer = window.setInterval(() => {
             setRunning(isPerfProbeRunning());
             setSummary(getPerfSummary());
+            setBlockers(getTopBlockers(4));
         }, 2000);
         return () => window.clearInterval(timer);
     }, []);
@@ -114,6 +118,7 @@ export function PerfProbeSettings() {
     const handleClear = () => {
         clearPerfProbeData();
         setSummary(getPerfSummary());
+        setBlockers(getTopBlockers(4));
         setNotice("日志已清空。");
     };
 
@@ -131,7 +136,7 @@ export function PerfProbeSettings() {
                             {running ? "正在采样" : "未在采样"}
                         </span>
                         <span className="menu-desc ts-13 leading-relaxed !mt-0">
-                            每 {intervalSeconds} 秒记一个点：JS 堆、帧间隔、长任务。后台期间也照记，所以「放后台几小时」的曲线会被完整留下。
+                            每 {intervalSeconds} 秒记一个点：JS 堆、帧间隔、长任务，以及造成长任务的定时器。后台期间也照记。
                         </span>
                     </div>
                 </div>
@@ -146,7 +151,34 @@ export function PerfProbeSettings() {
                     label="后台累计"
                     value={summary ? formatDuration(summary.totalBackgroundSeconds) : "0 秒"}
                 />
-                <MetricRow label="长任务" value={summary ? `${summary.longTasks} 次` : "0 次"} />
+                <MetricRow
+                    label="长任务"
+                    value={summary ? `${summary.longTasks} 次 · 累计 ${Math.round(summary.longTaskMs / 1000)} 秒` : "0 次"}
+                />
+            </div>
+
+            <p className="card-section-label m-0 mx-2">谁在吃主线程</p>
+
+            <div className="g-card">
+                {blockers.length === 0 ? (
+                    <span className="menu-desc ts-13 leading-relaxed !mt-0">
+                        采样后这里会列出占用主线程最多的几个定时器。
+                    </span>
+                ) : (
+                    blockers.map((row, index) => (
+                        <div key={row.id} className={index > 0 ? "mt-3" : ""}>
+                            <div className="flex items-center justify-between gap-3">
+                                <span className="menu-label font-semibold truncate">{row.id}</span>
+                                <span className="menu-desc !mt-0 shrink-0">
+                                    {row.intervalMs ? `每 ${Math.round(row.intervalMs / 1000)} 秒` : row.kind}
+                                </span>
+                            </div>
+                            <span className="menu-desc ts-13 !mt-0">
+                                跑 {row.count} 次 · 均 {row.avgMs} ms · 峰值 {row.maxMs} ms · 判为阻塞 {row.blockedMs} ms
+                            </span>
+                        </div>
+                    ))
+                )}
             </div>
 
             <div className="flex flex-col gap-2">

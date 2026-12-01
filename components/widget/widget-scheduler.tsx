@@ -97,7 +97,7 @@ export function WidgetScheduler() {
       if (disposed) return;
       // 与追问/朋友圈同款走 bg-timer：iOS 后台会冻结主线程 setTimeout，
       // 用 Worker 心跳才能在保活期间照常跑。
-      cancelTimer = bgSetTimeout(() => { void tick(); }, CHECK_INTERVAL_MS);
+      cancelTimer = bgSetTimeout(() => { void tick(); }, CHECK_INTERVAL_MS, "桌面组件-检查");
     };
 
     // 启动时稍等一会儿再跑第一次：别和首屏渲染抢资源
@@ -105,7 +105,7 @@ export function WidgetScheduler() {
       // 冷启动先推一次：App 关着期间角色可能只留了话没推成功
       pushWidgetToNative();
       void tick();
-    }, 3000);
+    }, 3000, "桌面组件-首推");
 
     // 内容一变立刻推：角色刚用工具留了话，桌面应该马上变，不该等下一轮检查
     const onUpdated = () => { pushWidgetToNative(); };
