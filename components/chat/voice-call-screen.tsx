@@ -5,7 +5,7 @@ import { ChatSession, ChatMessage, loadChatMessages, pushChatMessage, getLatestC
 import { getStatusRegionConfig, isCustomStatusRegionActive } from "@/lib/chat-status-region";
 import type { StateValue } from "@/lib/chat-storage";
 import { parseStateValues, mergeStateValues } from "@/lib/state-value-parser";
-import { parseAIResponse } from "@/lib/rich-message-parser";
+import { parseAIResponse, stripVoiceTags } from "@/lib/rich-message-parser";
 import { generateChatCompletion, flattenCompletionResult, ChatEngineError } from "@/lib/chat-engine";
 import { resolveUserIdentity } from "@/lib/settings-storage";
 import { cancelFollowUp } from "@/lib/follow-up-service";
@@ -396,7 +396,7 @@ export function VoiceCallScreen({ session, character, onEnd, onConnect, initiato
         // Use shared parseAIResponse for full rich media support (stickers, quotes, etc.)
         const previousState = getLatestCharacterStateValues(session.contactId);
 
-        const { parts, stateValues, freshStateValues, statusPanel, innerMonologue } = parseAIResponse(aiResponseText, previousState);
+        const { parts, stateValues, freshStateValues, statusPanel, innerMonologue } = parseAIResponse(aiResponseText, previousState, { keepVoiceTags: true });
 
         // 自定义状态栏渲染戳：不盖的话 custom 模式下 [状态栏] 原文按 markdown 渲染，看着像掉格式
         const statusRegionMode = statusPanel && isCustomStatusRegionActive(getStatusRegionConfig(session.id))
@@ -532,7 +532,7 @@ export function VoiceCallScreen({ session, character, onEnd, onConnect, initiato
             // 带上 messageIds 与实际朗读文本：前者让长按菜单能改到真实记录，
             // 后者让「重听」可以重新合成（不必从渲染后的富文本里再猜一遍）。
             const subtitleId = `ai-${Date.now()}`;
-            setSubtitles(prev => [...prev, { id: subtitleId, role: "assistant", text: displayText, messageIds, speechText }]);
+            setSubtitles(prev => [...prev, { id: subtitleId, role: "assistant", text: stripVoiceTags(displayText), messageIds, speechText }]);
 
             // 6. TTS —— 缩成悬浮窗也照常播。
             // 原先这里遇到小窗直接静默返回，于是「正在生成时退出全屏」那句话

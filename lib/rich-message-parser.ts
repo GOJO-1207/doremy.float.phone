@@ -57,6 +57,24 @@ export function isInvisibleOrWhitespaceOnly(text: string): boolean {
     return INVISIBLE_OR_WHITESPACE_ONLY_RE.test(text);
 }
 
+// ── 语音合成标签（只在 [语音条:…] 内部有效） ─────────────────────────
+// MiniMax speech-2.8 系的语气标签与停顿语法。它们只有在台词被送去合成时才有意义；
+// 一旦漏到普通聊天正文里，就会原样显示成「(chuckle)」「<#0.3#>」，看着像故障。
+// 解析顺序是「先切出语音条、再处理普通正文」，所以这里只作用于非语音部分，
+// 语音条的 label 完整保留给合成使用。
+const VOICE_TAG_RE = /[（(](?:chuckle|laughs|emm|sighs|breath|inhale|exhale|gasps|pant|coughs|clear-throat|sniffs|snorts|sneezes|groans|burps|lip-smacking|humming|hissing)[）)]/gi;
+const VOICE_PAUSE_RE = /<#\d+(?:\.\d{1,2})?#>/g;
+
+/** 剥离只属于语音合成的标签与停顿语法，用于普通聊天正文。 */
+export function stripVoiceTags(text: string): string {
+    if (!text) return text;
+    return text
+        .replace(VOICE_TAG_RE, "")
+        .replace(VOICE_PAUSE_RE, "")
+        .replace(/[ \t]{2,}/g, " ")
+        .trim();
+}
+
 const C = "\\s*[：:]\\s*"; // half-width or full-width colon, allowing surrounding spaces
 
 function parseMuteMinutes(num?: string, unit?: string): number {
@@ -665,7 +683,12 @@ function parseSegment(segment: string, parts: ParsedMessagePart[]) {
 
 // ── Main parser ──────────────────────────────────────────
 
-export function parseAIResponse(rawText: string, previousState: StateValue[]): ParsedAIResponse {
+export interface ParseOptions {
+    /** 通话场景：保留正文里的语音合成标签，供 TTS 朗读使用（显示层再剥离）。 */
+    keepVoiceTags?: boolean;
+}
+
+export function parseAIResponse(rawText: string, previousState: StateValue[], options?: ParseOptions): ParsedAIResponse {
     const acceptedAvatarRecommendation = /[\[【]\s*接受头像推荐\s*[\]】]/.test(rawText);
     const declinedAvatarRecommendation = /[\[【]\s*拒绝头像推荐\s*[\]】]/.test(rawText);
     const characterRemarkMatch = rawText.match(/[\[【]\s*(?:给用户备注|给你备注|用户备注)\s*[：:]\s*([^\]】\n]{1,40})\s*[\]】]/);
@@ -765,7 +788,7 @@ export function parseAIResponse(rawText: string, previousState: StateValue[]): P
     const cleaned = parts.map(p => {
         if (p.mediaType) return p;
         const display = stripTextToolDirectives(restore(p.content));
-        return { ...p, content: display };
+        return { ...p, content: options?.keepVoiceTags ? display : stripVoiceTags(display) };
     }).filter(p => p.mediaType || !isInvisibleOrWhitespaceOnly(p.content));
 
     return {

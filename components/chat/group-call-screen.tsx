@@ -4,7 +4,7 @@ import { useState, useRef, useEffect, useCallback } from "react";
 import { ChatSession, ChatMessage, loadChatMessages, pushChatMessage, updateChatMessage, getLatestCharacterStateValues, resolveChatUserAvatar } from "@/lib/chat-storage";
 import { getStatusRegionConfig, isCustomStatusRegionActive } from "@/lib/chat-status-region";
 import { generateGroupChatCompletion } from "@/lib/group-chat-engine";
-import { parseAIResponse } from "@/lib/rich-message-parser";
+import { parseAIResponse, stripVoiceTags } from "@/lib/rich-message-parser";
 import { resolveUserIdentity } from "@/lib/settings-storage";
 import { cancelFollowUp } from "@/lib/follow-up-service";
 import { persistCallAudio } from "@/lib/call-audio-storage";
@@ -271,6 +271,7 @@ export function GroupCallScreen({ type, session, characters, onEnd, initiator = 
                 const { parts, stateValues, freshStateValues, statusPanel, innerMonologue } = parseAIResponse(
                     r.responseText,
                     getLatestCharacterStateValues(r.characterId),
+                    { keepVoiceTags: true },
                 );
                 const textParts = parts.filter(p => !p.mediaType && p.content.trim());
                 const displayText = textParts.map(p => p.content).join("\n");
@@ -299,7 +300,7 @@ export function GroupCallScreen({ type, session, characters, onEnd, initiator = 
 
                 setSubtitles(prev => [...prev, {
                     id: aiMsg.id, role: "assistant",
-                    text: displayText,
+                    text: stripVoiceTags(displayText),
                     senderName: r.characterName,
                     senderCharacterId: r.characterId,
                 }]);

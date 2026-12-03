@@ -12,7 +12,7 @@ import { ContactCardGenerateFlow } from "@/components/chat/contact-card-generate
 import { MediaPreviewOverlay } from "@/components/chat/media-preview-overlay";
 import { findStickerByName } from "@/lib/sticker-data";
 import { splitBilingualText } from "@/lib/bilingual-text";
-import { isInvisibleOrWhitespaceOnly } from "@/lib/rich-message-parser";
+import { isInvisibleOrWhitespaceOnly, stripVoiceTags } from "@/lib/rich-message-parser";
 import ReactMarkdown from "react-markdown";
 import rehypeRaw from "rehype-raw";
 import remarkGfm from "remark-gfm";
@@ -723,7 +723,9 @@ export const BilingualTextBlock = memo(function BilingualTextBlock({
 });
 
 function TextBubble({ content, onActionSelect, defaultTranslationExpanded = false }: { content: string; onActionSelect?: (text: string) => void; defaultTranslationExpanded?: boolean }) {
-    return <BilingualTextBlock text={content} onActionSelect={onActionSelect} mode="markdown" defaultExpanded={defaultTranslationExpanded} />;
+    // 只改「显示」：语音合成标签属于送 TTS 的台词，正文里漏出来会像故障。
+    // 库里的 content 保持原样，通话/语音条合成仍拿得到标签。
+    return <BilingualTextBlock text={stripVoiceTags(content)} onActionSelect={onActionSelect} mode="markdown" defaultExpanded={defaultTranslationExpanded} />;
 }
 
 // ── Red Packet ─────────────────────────────

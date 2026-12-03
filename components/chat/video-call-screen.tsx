@@ -5,7 +5,7 @@ import { ChatSession, ChatMessage, loadChatMessages, pushChatMessage, updateChat
 import { getStatusRegionConfig, isCustomStatusRegionActive } from "@/lib/chat-status-region";
 import type { StateValue } from "@/lib/chat-storage";
 import { parseStateValues, mergeStateValues } from "@/lib/state-value-parser";
-import { parseAIResponse } from "@/lib/rich-message-parser";
+import { parseAIResponse, stripVoiceTags } from "@/lib/rich-message-parser";
 import { generateChatCompletion, flattenCompletionResult } from "@/lib/chat-engine";
 import { resolveUserIdentity } from "@/lib/settings-storage";
 import { cancelFollowUp } from "@/lib/follow-up-service";
@@ -421,7 +421,7 @@ export function VideoCallScreen({ session, character, onEnd, onConnect, initiato
         const speechMessageIds: string[] = [];
         const previousState = getLatestCharacterStateValues(session.contactId);
 
-        const { parts, stateValues, freshStateValues, statusPanel, innerMonologue } = parseAIResponse(aiResponseText, previousState);
+        const { parts, stateValues, freshStateValues, statusPanel, innerMonologue } = parseAIResponse(aiResponseText, previousState, { keepVoiceTags: true });
 
         // 自定义状态栏渲染戳：不盖的话 custom 模式下 [状态栏] 原文按 markdown 渲染，看着像掉格式
         const statusRegionMode = statusPanel && isCustomStatusRegionActive(getStatusRegionConfig(session.id))
@@ -514,7 +514,7 @@ export function VideoCallScreen({ session, character, onEnd, onConnect, initiato
             // 带上 messageIds 与实际朗读文本：前者让长按菜单能改到真实记录，
             // 后者让「重听」可以重新合成（不必从渲染后的富文本里再猜一遍）。
             const subtitleId = `ai-${Date.now()}`;
-            setSubtitles(prev => [...prev, { id: subtitleId, role: "assistant", text: displayText, messageIds, speechText }]);
+            setSubtitles(prev => [...prev, { id: subtitleId, role: "assistant", text: stripVoiceTags(displayText), messageIds, speechText }]);
 
             // 缩成悬浮窗也照常播语音：用户要的是「通话继续」，
             // 不是「缩小之后角色变成哑巴」。播放不打断、识别与计时也照常，
