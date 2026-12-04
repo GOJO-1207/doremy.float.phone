@@ -12,7 +12,7 @@
 //   - 邀请见面卡片 (meeting_invite_pack) — 3 个子工具
 //   - 剧情方案套件 (story_scheme_pack) — 5 个子工具（剧情状态栏/小剧场方案）
 //   - 桌面组件套件 (widget_pack)      — 6 个子工具
-//   - 独家特调套件 (mixology_pack)    — 9 个子工具
+//   - 独家特调套件 (mixology_pack)    — 10 个子工具
 //   - 导航工具 (navigate)             — 1 个独立工具（直接暴露）
 
 import type { LlmToolDefinition } from "./llm-provider-adapter";
@@ -1043,6 +1043,14 @@ const MIX_UPDATE_MATERIAL_SCHEMA = {
     required: ["id"],
 };
 
+const MIX_ASSEMBLE_SCHEMA = {
+    type: "object",
+    properties: {
+        id: { type: "string", description: "要改的特调配方 id（列出酒柜可查）" },
+        name: { type: "string", description: "或传配方名；同名多杯时会报错并列出 id" },
+    },
+};
+
 const MIX_SAVE_RECIPE_SCHEMA = {
     type: "object",
     properties: {
@@ -1235,6 +1243,7 @@ export const MASCOT_TOOL_PACKAGES: MascotToolPackage[] = [
             { name: "创建材料", description: "新建一件材料入柜。字段按 kind 取用（见各字段说明），执行器会按类校验并给出精确报错。", parameterSchema: MIX_CREATE_MATERIAL_SCHEMA },
             { name: "更新材料", description: "增量修改一件自建材料（只传要改的字段）。官方件与导入件不可改。", parameterSchema: MIX_UPDATE_MATERIAL_SCHEMA },
             { name: "保存配方", description: "把酒柜/官方材料按槽位配成一杯特调（可设生效条件），用户在吧台即可选它开局。", parameterSchema: MIX_SAVE_RECIPE_SCHEMA },
+            { name: "装配工作副本", description: "要改一杯已有特调时先调它：一次把这杯所有槽位材料的正文放进常驻板，之后逐件只用「更新材料」，不必反复读取。", parameterSchema: MIX_ASSEMBLE_SCHEMA },
             { name: "列出连接器", description: "列出用户本机的连接器（机括 mix.call 用的外部接口：名字/地址/密钥是否已填）与可用预设。密钥值不会返回。", parameterSchema: MIX_LIST_CONNECTORS_SCHEMA },
             { name: "创建连接器", description: "替用户建一个连接器：传 preset 一键生成（如 MiniMax 语音），或自己给 url/headers/body。密钥留占位，由用户到酒柜「连接器」里填。", parameterSchema: MIX_SAVE_CONNECTOR_SCHEMA },
             { name: "删除连接器", description: "按名字删除一个连接器。", parameterSchema: MIX_DELETE_CONNECTOR_SCHEMA },
@@ -1372,6 +1381,7 @@ const MASCOT_NATIVE_TOOL_NAMES: Record<string, string> = {
     "创建材料": "mascot_mix_create_material",
     "更新材料": "mascot_mix_update_material",
     "保存配方": "mascot_mix_save_recipe",
+    "装配工作副本": "mascot_mix_assemble_working_copy",
     "列出连接器": "mascot_mix_list_connectors",
     "创建连接器": "mascot_mix_save_connector",
     "删除连接器": "mascot_mix_delete_connector",
@@ -1592,7 +1602,7 @@ export async function executeMascotToolCall(call: ToolCall, ctx: MascotToolConte
             case "移除DIY组件": return await handleRemoveDiyWidget(call.args);
 
             // ─── 独家特调 ───
-            case "列出酒柜": case "读取材料": case "读取制作说明": case "创建材料": case "更新材料": case "保存配方":
+            case "列出酒柜": case "读取材料": case "读取制作说明": case "创建材料": case "更新材料": case "保存配方": case "装配工作副本":
             case "列出连接器": case "创建连接器": case "删除连接器": {
                 const mix = await import("./mixology/mascot-tools");
                 switch (call.name) {
@@ -1601,6 +1611,7 @@ export async function executeMascotToolCall(call: ToolCall, ctx: MascotToolConte
                     case "读取制作说明": return mix.mixToolReadCraftSpec(call.args);
                     case "创建材料": return mix.mixToolCreateMaterial(call.args);
                     case "更新材料": return mix.mixToolUpdateMaterial(call.args);
+                    case "装配工作副本": return mix.mixToolAssembleWorkingCopy(call.args);
                     case "列出连接器": return mix.mixToolListConnectors();
                     case "创建连接器": return mix.mixToolSaveConnector(call.args);
                     case "删除连接器": return mix.mixToolDeleteConnector(call.args);

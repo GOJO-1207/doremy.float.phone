@@ -618,6 +618,8 @@ export function MascotFloat() {
   const [nineSliceCalibration, setNineSliceCalibration] = useState<NineSliceCalibrationEventDetail | null>(null);
   const [diyWidgetPreview, setDiyWidgetPreview] = useState<DiyWidgetPreviewRequest | null>(null);
   const [activeMascotMessageIndex, setActiveMascotMessageIndex] = useState<number | null>(null);
+  // 工具卡展开：键 = rawIndex-createdAt，同时只展开一张
+  const [expandedToolStepKey, setExpandedToolStepKey] = useState<string | null>(null);
   const msgLongPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const msgLongPressStartRef = useRef<{ x: number; y: number } | null>(null);
   const msgLongPressTriggeredRef = useRef(false);
@@ -985,10 +987,13 @@ export function MascotFloat() {
       const success = msg.toolSuccess === true;
       const label = msg.displayText || msg.text || msg.toolDisplayName || msg.toolName || "工具";
       const shownName = msg.toolDisplayName || msg.toolName || "工具";
+      const stepKey = `${rawIndex}-${msg.createdAt || ""}`;
+      const expanded = expandedToolStepKey === stepKey;
       return (
         <article
-          key={`${rawIndex}-${msg.createdAt || ""}`}
+          key={stepKey}
           className="mascot-tool-step"
+          data-expanded={expanded ? "1" : undefined}
           data-running={running ? "1" : undefined}
           data-success={!running && success ? "1" : undefined}
           data-error={!running && !success ? "1" : undefined}
@@ -1003,6 +1008,11 @@ export function MascotFloat() {
             openMascotMessageMenu(rawIndex);
           }}
           {...(activeMascotMessageIndex === rawIndex ? { "data-active": "1" } : {})}
+          onClick={() => {
+            // 长按菜单打开时不抢点击
+            if (activeMascotMessageIndex !== null) return;
+            setExpandedToolStepKey((prev) => (prev === stepKey ? null : stepKey));
+          }}
         >
           {renderMascotMessageMenu(rawIndex)}
           <div className="mascot-tool-step-main">
@@ -1013,7 +1023,24 @@ export function MascotFloat() {
             {!running && (
               <span className="mascot-tool-step-result" title={label}>{label.slice(0, 80)}{label.length > 80 ? "…" : ""}</span>
             )}
+            {expanded && (
+              <button
+                type="button"
+                className="mascot-tool-step-close"
+                aria-label="收起"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  setExpandedToolStepKey(null);
+                }}
+                onPointerDown={(event) => event.stopPropagation()}
+              >
+                ×
+              </button>
+            )}
           </div>
+          {expanded && (
+            <div className="mascot-tool-step-full">{label}</div>
+          )}
           {msg.images && msg.images.length > 0 && (
             <div className="mascot-tool-step-images">
               {msg.images.map((ref, idx) => {
@@ -1789,6 +1816,45 @@ export function MascotFloat() {
           text-overflow: ellipsis;
           white-space: nowrap;
           min-width: 0;
+        }
+        .mascot-tool-step[data-expanded="1"] {
+          -webkit-user-select: text;
+          user-select: text;
+        }
+        .mascot-tool-step-close {
+          flex-shrink: 0;
+          margin-left: 2px;
+          width: 18px;
+          height: 18px;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          padding: 0;
+          border: none;
+          border-radius: 50%;
+          background: transparent;
+          color: var(--mascot-text-dim, rgba(255,255,255,0.45));
+          font-size: calc(14px*var(--app-text-scale,1));
+          line-height: 1;
+          cursor: pointer;
+        }
+        .mascot-tool-step-close:active {
+          background: rgba(255,255,255,0.08);
+        }
+        .mascot-tool-step-full {
+          max-height: 40vh;
+          overflow-y: auto;
+          -webkit-overflow-scrolling: touch;
+          padding: 6px 8px;
+          border-radius: 5px;
+          background: rgba(255,255,255,0.04);
+          color: var(--mascot-text, rgba(255,255,255,0.72));
+          font-size: calc(11.5px*var(--app-text-scale,1));
+          line-height: 1.55;
+          white-space: pre-wrap;
+          word-break: break-word;
+          -webkit-user-select: text;
+          user-select: text;
         }
         .mascot-tool-step-images {
           display: flex;

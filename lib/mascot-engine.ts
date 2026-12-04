@@ -3,6 +3,7 @@
 
 import { resolveAuxiliaryApiConfig } from "./settings-storage";
 import { getMascotPersonaPrompt } from "./mascot-settings";
+import { buildMixMaterialBoardPrompt } from "./mixology/material-board";
 import { loadMascotFeatureKnowledgePrompt } from "./mascot-feature-knowledge";
 import type { MascotPageContext } from "./mascot-context";
 import {
@@ -531,7 +532,8 @@ async function callMascotText(
         await loadMascotFeatureKnowledgePrompt(),
         `当前页面：${context.label}（${context.mode}）`,
         buildMascotToolsListPrompt(),
-    ].join("\n\n");
+        buildMixMaterialBoardPrompt(),
+    ].filter(Boolean).join("\n\n");
 
     // 仅在该 API 配置开启"图像识别"时才构造 multipart 图片消息；
     // 关闭时走纯文本（适配器另有总闸兜底，双保险）。
@@ -588,6 +590,14 @@ async function callMascotText(
     return parsedText;
 }
 
+/** 服务端临时过载：模型服务 503 / 529 / overloaded，重试一次通常就好 */
+const RETRYABLE_OVERLOAD_RE = /\b(503|529)\b|overloaded|service (?:temporarily )?unavailable|temporarily unavailable/i;
+
+function isRetryableOverload(error: unknown): boolean {
+    const message = error instanceof Error ? `${error.name}: ${error.message}` : String(error ?? "");
+    return RETRYABLE_OVERLOAD_RE.test(message);
+}
+
 // ── 原生协议：发送请求 ────────────────────────────────
 
 async function callMascotNative(
@@ -607,7 +617,8 @@ async function callMascotNative(
         `当前页面：${context.label}（${context.mode}）`,
         "你有工具可调。每个套件需要先展开才能看到详细动作；导航工具直接可用。同时最多展开 2 个套件。",
         "重要：调用工具时，回复文本里**不要复述**工具参数的内容（比如不要把 persona 完整文本再写一遍）。回复文本只用一两句话简短说明你在做什么即可，详细内容通过工具参数传递。",
-    ].join("\n\n");
+        buildMixMaterialBoardPrompt(),
+    ].filter(Boolean).join("\n\n");
 
     const messages: LlmRequestMessage[] = [
         { role: "system", content: systemPrompt },
@@ -616,36 +627,50 @@ async function callMascotNative(
 
     try {
         let result: LLMToolRequestResult;
-        try {
-            result = await sendLLMToolStreamRequest(
-                apiConfig,
-                null,
-                messages,
-                tools,
-                [],
-                { characterName: "小卷", userName: "用户" },
-                { appId: "mascot", signal: options?.signal },
-                {
-                    async onDelta(delta) {
-                        await options?.callbacks?.onAssistantDelta?.(delta);
-                    },
-                    async onReasoningDelta(delta) {
-                        await options?.callbacks?.onReasoningDelta?.(delta);
-                    },
-                    async onToolCallStart(info) {
-                        const mappedName = nameMap.get(info.name) || info.name;
-                        const shownName = mappedName.startsWith("_loader:")
-                            ? `展开${MASCOT_TOOL_PACKAGES.find((pkg) => pkg.id === mappedName.slice("_loader:".length))?.label || "工具集"}`
-                            : mappedName;
-                        await options?.callbacks?.onToolCallStart?.({
-                            id: info.id,
-                            name: shownName,
-                            index: info.index,
-                            protocol: "native",
-                        });
-                    },
+        // 服务端临时过载（503/529）时，只要流还没吐出任何内容，就静默重试一次：
+        // 比直接掉进"非流式兜底"便宜得多（兜底要整段重发），用户也几乎无感。
+        let sawOutput = false;
+        const runStream = () => sendLLMToolStreamRequest(
+            apiConfig,
+            null,
+            messages,
+            tools,
+            [],
+            { characterName: "小卷", userName: "用户" },
+            { appId: "mascot", signal: options?.signal },
+            {
+                async onDelta(delta) {
+                    sawOutput = true;
+                    await options?.callbacks?.onAssistantDelta?.(delta);
                 },
-            );
+                async onReasoningDelta(delta) {
+                    sawOutput = true;
+                    await options?.callbacks?.onReasoningDelta?.(delta);
+                },
+                async onToolCallStart(info) {
+                    sawOutput = true;
+                    const mappedName = nameMap.get(info.name) || info.name;
+                    const shownName = mappedName.startsWith("_loader:")
+                        ? `展开${MASCOT_TOOL_PACKAGES.find((pkg) => pkg.id === mappedName.slice("_loader:".length))?.label || "工具集"}`
+                        : mappedName;
+                    await options?.callbacks?.onToolCallStart?.({
+                        id: info.id,
+                        name: shownName,
+                        index: info.index,
+                        protocol: "native",
+                    });
+                },
+            },
+        );
+
+        try {
+            try {
+                result = await runStream();
+            } catch (streamError) {
+                if (options?.signal?.aborted || sawOutput || !isRetryableOverload(streamError)) throw streamError;
+                await new Promise((resolve) => setTimeout(resolve, 1200));
+                result = await runStream();
+            }
         } catch (streamError) {
             if (options?.signal?.aborted) throw streamError;
             await options?.callbacks?.onStreamFallback?.(formatErrorMessage(streamError));

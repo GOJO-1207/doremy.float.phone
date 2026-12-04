@@ -11,6 +11,7 @@ import type { ToolResult } from "../tool-executor";
 import {
     MIX_KIND_LABELS,
     MIX_SLOT_ORDER,
+    mixSlotEntries,
     createMixId,
     mixPanelLayoutSummary,
     normalizeMixPanelLayout,
@@ -33,6 +34,7 @@ import {
     listMixBuiltins,
     loadMixCabinet,
     loadMixRecipes,
+    getMixRecipe,
     saveMixMaterial,
     saveMixRecipe,
     findMixConnector,
@@ -43,18 +45,19 @@ import {
 import { MIX_CONNECTOR_KEY_PLACEHOLDER, MIX_CONNECTOR_PRESETS, parseMixConnectorHeaders } from "./connectors";
 
 import { buildMixCraftSpec } from "./crafting-guides";
+import { describeMixMaterial, editableFieldsOf, isSealedMaterial, originOf } from "./material-text";
+import {
+    buildPinnedReminderPrompt,
+    isMixMaterialPinned,
+    pinMixMaterial,
+    touchPinnedMixMaterial,
+} from "./material-board";
 import { isMixCardFreeform, MIX_CARD_FIELD_KEYS, normalizeMixCardProfile } from "./card-freeform";
 import { normalizePartCondition } from "./hall-parts";
 
 /** 写库成功后通知已打开的特调 App 重读列表，否则界面要等用户自己操作才刷新 */
 function broadcastCabinetUpdated(): void {
     if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent(MIX_CABINET_UPDATED_EVENT));
-}
-
-/** 是否封存：与酒柜界面的 isSealedMaterial（mixology-shared.tsx）同一条规矩——
- *  只有「从酒材页拿来的别人的角色卡」藏正文。不从组件层 import，免得把 UI 拖进 lib。 */
-function isSealed(material: MixMaterial): boolean {
-    return Boolean(material.imported) && material.kind === "character";
 }
 
 const KIND_SET = new Set<string>(MIX_SLOT_ORDER);
@@ -65,12 +68,6 @@ function asKind(value: unknown): MixMaterialKind | null {
 
 function text(value: unknown): string {
     return typeof value === "string" ? value : "";
-}
-
-/** 来源标注：官方出厂 / 入柜导入 / 自建 */
-function originOf(material: MixMaterial): string {
-    if (isMixBuiltinId(material.id)) return "官方";
-    return material.imported ? "导入（他人作品，不可修改）" : "自建";
 }
 
 // ── 列出酒柜 ─────────────────────────────────────────
@@ -116,77 +113,28 @@ function findMaterial(args: Record<string, unknown>): { ok?: MixMaterial; err?: 
     return { ok: hits[0] };
 }
 
-function describeMaterial(material: MixMaterial): string {
-    const lines: string[] = [];
-    lines.push(`[${material.id}] ${MIX_KIND_LABELS[material.kind]}「${material.name}」（${originOf(material)}）`);
-    if (material.hook) lines.push(`一句话介绍：${material.hook}`);
-    if (material.tags?.length) lines.push(`标签：${material.tags.join("、")}`);
-    const field = (label: string, value: string | undefined) => {
-        if (value?.trim()) lines.push(`【${label}】\n${value}`);
-    };
-    switch (material.kind) {
-        case "character": {
-            const c = material as MixCharacterCard;
-            if (isMixCardFreeform(c)) {
-                // 一框式：两段正文原样给出（## 小节是作者自己排的），改它要用 profileText / worldText
-                lines.push("资料写法：一框式（profileMode = freeform；改资料请传 profileText / worldText 整段正文）");
-                field("角色资料", c.profileText); field("世界与剧情", c.worldText);
-            } else {
-                field("基础信息", c.baseInfo); field("性格", c.personality); field("外貌", c.appearance);
-                field("背景", c.background); field("世界观", c.worldview); field("初始认知", c.cognition);
-                field("关系与身份", c.relations); field("当前剧情", c.plot); field("附加设定", c.extra);
-            }
-            c.openings.forEach((o, i) => field(`开场白${i + 1}`, o));
-            if (c.examples?.length) field("示例对话", c.examples.map((e) => `${e.role}：${e.text}`).join("\n"));
-            field("开场画布", c.canvas);
-            break;
-        }
-        case "persona":
-            field("你的名字", material.userName); field("用户人设", material.content);
-            break;
-        case "ticket":
-            field("输出契约", material.contract); field("渲染代码", material.renderHtml);
-            field("预览示例数据", material.previewRaw);
-            field("历史回传", material.historyFeed === "all" ? "all（全部轮次回传）" : material.historyFeed === "none" ? "none（完全不回传）" : undefined);
-            if (material.vars?.length) field("记住的变量", material.vars.map((v) => `${v.name}${v.initial ? `＝${v.initial}` : ""}`).join("、"));
-            break;
-        case "garnish":
-            field("外观 CSS", material.css);
-            break;
-        case "encore":
-            field("输出契约", material.contract); field("渲染代码", material.renderHtml ?? material.html);
-            field("预览示例数据", material.previewRaw);
-            field("历史回传", material.historyFeed === "all" ? "all（全部轮次回传）" : material.historyFeed === "none" ? "none（完全不回传）" : undefined);
-            break;
-        case "filter":
-            field("清洗规则", material.rules.map((r, i) => `${i + 1}. /${r.find}/ → ${r.replace || "（删除）"}（${r.mode === "display" ? "仅显示" : "进上下文"}）`).join("\n"));
-            break;
-        case "mechanism":
-            if (material.trusted) lines.push("运行方式：信任模式（trusted = true，代码直接在对局页面里执行，用 mix.slot / mix.on 登记坑位与钩子）");
-            field(material.trusted ? "代码" : "钩子逻辑", material.script); field("界面代码", material.panelHtml);
-            field("摆放", material.layout ? mixPanelLayoutSummary(material.layout) : undefined);
-            if (material.dialogueButton?.icon) field("对白按钮", `${material.dialogueButton.icon}${material.dialogueButton.title ? ` ${material.dialogueButton.title}` : ""}`);
-            if (material.connectors?.length) {
-                field("需要的连接器", material.connectors.map((n) => `${n}${findMixConnector(n) ? "（用户本机已配）" : "（用户本机未配，需到酒柜「连接器」里创建）"}`).join("\n"));
-            }
-            break;
-        default:
-            field(`${MIX_KIND_LABELS[material.kind]}内容`, (material as { content?: string }).content);
-    }
-    return lines.join("\n");
-}
-
 export function mixToolReadMaterial(args: Record<string, unknown>): ToolResult {
     const NAME = "读取材料";
     const r = findMaterial(args);
     if (!r.ok) return { name: NAME, success: false, error: r.err };
-    if (isSealed(r.ok)) {
+    if (isSealedMaterial(r.ok)) {
         return {
             name: NAME, success: true,
             data: `[${r.ok.id}] 角色卡「${r.ok.name}」是从酒材页入柜的他人作品，正文封存（与酒柜界面同规矩），不可读取或修改。${r.ok.hook ? `\n一句话介绍：${r.ok.hook}` : ""}`,
         };
     }
-    return { name: NAME, success: true, data: describeMaterial(r.ok) };
+    // 已在常驻板：正文每轮都在提示词里，再读一遍纯属浪费一轮调用。
+    // 只回字段清单，让模型直接改。
+    if (isMixMaterialPinned(r.ok.id)) {
+        touchPinnedMixMaterial(r.ok.id);
+        return {
+            name: NAME, success: true,
+            data: `${buildPinnedReminderPrompt(r.ok.id)}直接「更新材料」即可，可改字段：${editableFieldsOf(r.ok.kind)}。`,
+        };
+    }
+    const body = describeMixMaterial(r.ok);
+    pinMixMaterial(r.ok.id);
+    return { name: NAME, success: true, data: body };
 }
 
 // ── 读取制作说明 ─────────────────────────────────────
@@ -505,9 +453,11 @@ export function mixToolCreateMaterial(args: Record<string, unknown>): ToolResult
 
     saveMixMaterial(material as unknown as MixMaterial);
     broadcastCabinetUpdated();
+    // 刚建的材料通常还要接着改：直接钉进常驻板，省掉下一轮"读完再改"。
+    pinMixMaterial(String(material.id));
     return {
         name: NAME, success: true,
-        data: `已把${MIX_KIND_LABELS[kind]}「${name}」放进酒柜（id: ${material.id}）。用户可在独家特调 App 的酒柜里查看详情与效果预览，然后去吧台配成特调开局。${qualityHints(material, kind)}`,
+        data: `已把${MIX_KIND_LABELS[kind]}「${name}」放进酒柜（id: ${material.id}）。用户可在独家特调 App 的酒柜里查看详情与效果预览，然后去吧台配成特调开局。正文已放进常驻板，接着改直接「更新材料」传 id + 字段即可，不用再读。${qualityHints(material, kind)}`,
     };
 }
 
@@ -557,6 +507,8 @@ export function mixToolUpdateMaterial(args: Record<string, unknown>): ToolResult
 
     saveMixMaterial(next as unknown as MixMaterial);
     broadcastCabinetUpdated();
+    pinMixMaterial(existing.id);
+    touchPinnedMixMaterial(existing.id);
     return { name: NAME, success: true, data: `已更新${MIX_KIND_LABELS[existing.kind]}「${next.name}」的：${[...new Set(changed)].join("、")}。${qualityHints(next, existing.kind)}` };
 }
 
@@ -617,6 +569,74 @@ export function mixToolSaveRecipe(args: Record<string, unknown>): ToolResult {
         name: NAME, success: true,
         data: `${existing ? "已更新" : "已调好"}特调「${name}」：${picked.join(" + ")}。用户在独家特调 App 的吧台就能选它开局。`,
     };
+}
+
+// ── 装配工作副本 ─────────────────────────────────────
+// 改一杯特调时，逐件"读→改→读下一件"是最贵的走法：6 件材料 = 18 次调用。
+// 这个工具一次把这杯所有槽位的材料钉进常驻板，之后每件只花一次「更新材料」。
+
+export function mixToolAssembleWorkingCopy(args: Record<string, unknown>): ToolResult {
+    const NAME = "装配工作副本";
+    const recipeId = text(args.id).trim();
+    const recipeName = text(args.name ?? args.recipe).trim();
+    const recipes = loadMixRecipes();
+
+    let recipe = recipeId
+        ? recipes.find((item) => item.id === recipeId) || getMixRecipe(recipeId)
+        : null;
+    if (!recipe && recipeName) {
+        const hits = recipes.filter((item) => item.name === recipeName);
+        if (hits.length === 0) {
+            return {
+                name: NAME, success: false,
+                error: `吧台里没有叫「${recipeName}」的特调。现有：${recipes.length ? recipes.map((item) => `「${item.name}」`).join("、") : "（还没有配方，先用「保存配方」调一杯）"}`,
+            };
+        }
+        if (hits.length > 1) {
+            return {
+                name: NAME, success: false,
+                error: `有 ${hits.length} 杯都叫「${recipeName}」：${hits.map((item) => `[${item.id}]`).join("、")}。请带 id 再来。`,
+            };
+        }
+        recipe = hits[0];
+    }
+    if (!recipe) return { name: NAME, success: false, error: "请传配方的 id 或 name。" };
+
+    const ids: string[] = [];
+    for (const kind of MIX_SLOT_ORDER) {
+        for (const entry of mixSlotEntries(recipe.slots, kind)) {
+            if (entry.materialId && !ids.includes(entry.materialId)) ids.push(entry.materialId);
+        }
+    }
+    if (ids.length === 0) {
+        return { name: NAME, success: false, error: `特调「${recipe.name}」的槽位里没有任何材料。` };
+    }
+
+    const pinned: string[] = [];
+    const skipped: string[] = [];
+    const evictedAll: string[] = [];
+    // 倒着钉：预算不够时最先被挤掉的是靠后的槽位，角色卡最后钉、一定留得住。
+    for (const id of [...ids].reverse()) {
+        const material = getMixMaterial(id) || listMixBuiltins().find((item) => item.id === id);
+        if (!material) { skipped.push(`${id}（已不在酒柜里）`); continue; }
+        if (isSealedMaterial(material)) { skipped.push(`${id}（导入的角色卡正文封存）`); continue; }
+        const result = pinMixMaterial(id);
+        if (!result.ok) { skipped.push(`${id}（${result.reason || "无法常驻"}）`); continue; }
+        pinned.push(`· [${material.id}] ${MIX_KIND_LABELS[material.kind]}「${material.name}」 — 可改：${editableFieldsOf(material.kind)}`);
+        for (const gone of result.evicted) if (!evictedAll.includes(gone)) evictedAll.push(gone);
+    }
+
+    if (pinned.length === 0) {
+        return { name: NAME, success: false, error: `这杯特调的材料都没法常驻：${skipped.join("；")}` };
+    }
+
+    const lines: string[] = [];
+    lines.push(`已装配特调「${recipe.name}」的工作副本：${pinned.length} 件材料正文已放进常驻板（本轮起每轮都在提示词里，不用再「读取材料」）。`);
+    lines.push(...pinned);
+    if (skipped.length) lines.push(`未装配：${skipped.join("；")}`);
+    if (evictedAll.length) lines.push(`常驻板预算满了，移出了：${evictedAll.join("、")}（需要时再单独读）。`);
+    lines.push("接下来直接「更新材料」传 id + 字段名改，改完不必回写或应用，落库即生效。");
+    return { name: NAME, success: true, data: lines.join("\n") };
 }
 
 // ── 连接器 ──────────────────────────────────────────

@@ -17,6 +17,7 @@ import {
     type MascotToolContext,
 } from "./mascot-tools";
 import { isMascotPanelOpen } from "./mascot-state";
+import { setMixBoardSession } from "./mixology/material-board";
 
 const MASCOT_DB_NAME = "AiPhoneMascotDB";
 const MASCOT_DB_VERSION = 2;
@@ -326,6 +327,7 @@ export function createMascotSession(): string | null {
     sessions = [session, ...sessions].slice(0, MAX_MASCOT_SESSIONS);
     activeSessionId = session.id;
     messages = session.messages;
+    setMixBoardSession(activeSessionId);
     persistState();
     emit();
     return session.id;
@@ -337,6 +339,7 @@ export function switchMascotSession(sessionId: string): boolean {
     if (!session) return false;
     activeSessionId = session.id;
     messages = normalizeMessages(session.messages);
+    setMixBoardSession(activeSessionId);
     persistState();
     emit();
     return true;
@@ -357,6 +360,7 @@ export function deleteMascotSession(sessionId: string): boolean {
     if (activeSessionId === sessionId) {
         activeSessionId = sessions[0]?.id ?? null;
         messages = sessions[0]?.messages ?? [];
+        setMixBoardSession(activeSessionId);
     }
     if (sessions.length === 0) {
         const now = Date.now();
@@ -371,6 +375,7 @@ export function deleteMascotSession(sessionId: string): boolean {
         sessions = [replacement];
         activeSessionId = replacement.id;
         messages = replacement.messages;
+        setMixBoardSession(activeSessionId);
     }
     persistState();
     emit();
@@ -439,6 +444,7 @@ export async function hydrateMascotChat(): Promise<void> {
                             ? state.activeSessionId
                             : sessions[0]?.id ?? null;
                         messages = sessions.find((session) => session.id === activeSessionId)?.messages ?? [];
+                        setMixBoardSession(activeSessionId);
                         hydrated = true;
                         emit();
                         req.result.close();
