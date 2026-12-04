@@ -67,6 +67,7 @@ import {
     ThumbsUp,
     Trash2,
     User,
+    Info,
     type LucideIcon,
 } from "lucide-react";
 import { BINDING_ACCENTS, CONTENT_APP_ACCENTS } from "@/lib/ui-accent-colors";
@@ -136,7 +137,8 @@ function ProfileSettingsSliderItem({
 
 function readBrowserNotificationPermissionHint(): string {
     if (typeof window === "undefined") return "当前浏览器权限：未知（服务端渲染）";
-    if (!("Notification" in window)) return "当前浏览器权限：不支持 Notification API";
+    const site = `当前站点：${window.location.origin}`;
+    if (!("Notification" in window)) return `${site}；浏览器权限：不支持 Notification API`;
     const permission = Notification.permission;
     const secureHint = window.isSecureContext ? "" : "；当前不是 HTTPS/安全上下文";
     const originHint = `当前站点：${window.location.origin}`;
@@ -165,6 +167,8 @@ export function UserProfilePanel({ onClose, className }: UserProfilePanelProps) 
     const [identity, setIdentity] = useState<UserIdentity | null>(null);
     const [notifEnabled, setNotifEnabled] = useState(false);
     const [notifHint, setNotifHint] = useState<string | null>(null);
+    // 当前站点：排查"改了代码但客户端看不到"时，让东家一眼能报出加载的是哪个域名
+    const [siteOrigin, setSiteOrigin] = useState<string>("");
     const [notifChecking, setNotifChecking] = useState(false);
     const [showPushSettings, setShowPushSettings] = useState(false);
     const [showGlobalChatInfo, setShowGlobalChatInfo] = useState(false);
@@ -182,6 +186,7 @@ export function UserProfilePanel({ onClose, className }: UserProfilePanelProps) 
 
     useEffect(() => {
         setIdentity(resolveUserIdentity());
+        if (typeof window !== "undefined") setSiteOrigin(window.location.origin);
         const settings = loadChatAppSettings();
         const browserGranted = isBrowserNotificationGranted();
         setNotifEnabled(settings.browserNotificationsEnabled === true && browserGranted);
@@ -518,6 +523,13 @@ export function UserProfilePanel({ onClose, className }: UserProfilePanelProps) 
                                 <span className="ts-11 text-[var(--c-text)] opacity-70">{notifHint || "允许网页在后台时弹出新消息横幅提醒"}</span>
                             </div>
                             <Toggle checked={notifEnabled} disabled={notifChecking} onChange={handleNotificationToggle} />
+                        </div>
+
+                        <div className="flex items-center gap-3 py-2 w-full">
+                            <Info size={18} className="text-[var(--c-icon)] opacity-70" strokeWidth={1.25}/>
+                            <div className="flex flex-col flex-1 text-left gap-0.5">
+                                <span className="ts-11 text-[var(--c-text)] opacity-70">当前站点：{siteOrigin || "读取中…"}</span>
+                            </div>
                         </div>
                     </div>
 
