@@ -879,6 +879,11 @@ export function VideoCallScreen({ session, character, onEnd, onConnect, initiato
         );
     }
 
+    // 安卓前置摄像头在预览管道上是镜像的（系统对前置预览做水平翻转，拍摄的原始帧不翻），
+    // 所以自拍要再翻一次才是"别人眼里"的正向。后置一律不翻，否则会把世界翻反。
+    // 只作用于 <video> 的显示变换：captureCameraFrame() 走 canvas.drawImage 取原始帧，不受影响。
+    const selfViewTransform = cameraFacingMode === "user" ? "scaleX(-1)" : undefined;
+
     return (
         <div className="absolute inset-0 z-[100] flex flex-col bg-black text-white overflow-hidden call-keyboard-shift" style={keyboardOffsetStyle}>
             <CallVolumeControl />
@@ -929,6 +934,7 @@ export function VideoCallScreen({ session, character, onEnd, onConnect, initiato
                                 }
                             }}
                             className="w-full h-full object-cover"
+                            style={{ transform: selfViewTransform }}
                         />
                     ) : userAvatarRef.current ? (
                         <img src={userAvatarRef.current} alt={userNameRef.current} className="w-full h-full object-cover" style={{ opacity: 0.85 }} />
@@ -974,6 +980,7 @@ export function VideoCallScreen({ session, character, onEnd, onConnect, initiato
                         muted
                         ref={(el) => { if (el && el !== videoElRef.current) { videoElRef.current = el; if (cameraStreamRef.current) { el.srcObject = cameraStreamRef.current; el.play().catch(() => {}); } } }}
                         className="w-full h-full object-cover"
+                        style={{ transform: selfViewTransform }}
                     />
                 ) : userAvatarRef.current ? (
                     <img src={userAvatarRef.current} alt={userNameRef.current} className="w-full h-full object-cover" />
