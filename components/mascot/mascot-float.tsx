@@ -1044,10 +1044,6 @@ export function MascotFloat() {
             {!running && (
               <span className="mascot-tool-step-result" title={label}>{label.slice(0, 80)}{label.length > 80 ? "…" : ""}</span>
             )}
-            {/* 摘要被 CSS 省略号截断：完成的卡片一律给一个能看见的「展开」胶囊 */}
-            {!running && (
-              <span className="mascot-tool-step-toggle" aria-hidden="true">{expanded ? "收起" : "展开"}</span>
-            )}
             {expanded && (
               <button
                 type="button"
@@ -1063,6 +1059,9 @@ export function MascotFloat() {
               </button>
             )}
           </div>
+          {!running && (
+            <div className="mascot-tool-step-more">{expanded ? "收起全文 ▴" : "展开全文 ▾"}</div>
+          )}
           {expanded && (
             <div className="mascot-tool-step-full">{label}</div>
           )}
@@ -1842,16 +1841,13 @@ export function MascotFloat() {
           white-space: nowrap;
           min-width: 0;
         }
-        .mascot-tool-step-toggle {
-          flex-shrink: 0;
-          margin-left: auto;
-          padding: 1px 6px;
-          border-radius: 999px;
-          border: 1px solid var(--c-text, currentColor);
-          color: var(--c-text, currentColor);
-          opacity: 0.75;
-          font-size: calc(9.5px*var(--app-text-scale,1));
-          line-height: 1.5;
+        .mascot-tool-step-more {
+          padding-top: 4px;
+          border-top: 1px dashed rgba(120,128,140,0.38);
+          text-align: center;
+          color: #5f6773;
+          font-size: calc(10.5px*var(--app-text-scale,1));
+          line-height: 1.6;
           white-space: nowrap;
         }
         .mascot-tool-step[data-expanded="1"] {
