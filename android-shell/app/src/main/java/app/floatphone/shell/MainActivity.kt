@@ -126,6 +126,105 @@ class MainActivity : AppCompatActivity() {
           }, true);
         })();
         """
+        /**
+         * 原生录音垫片：网页拿不到 WebView 麦克风时，录音改走壳的原生 AudioRecord。
+         *
+         * 做法：包一层 getUserMedia，**先老老实实走原路径**；只有它抛错时才换成
+         * 一条静音假流（真 WebView 里从 AudioContext 的 MediaStreamDestination 造，
+         * 不需要任何权限），并改用壳版 MediaRecorder —— 它不碰这条假流，
+         * 开始/停止都调 AndroidShell.nativeRecStart/nativeRecStop，把 WAV 以
+         * Blob 的形式按标准事件（dataavailable → stop）回给页面。
+         * 页面代码一行不用改：它拿到的仍是 recorder.mimeType 与 Blob。
+         *
+         * 对能正常授权的机型零影响：原路径成功就完全走原路径。
+         */
+        val NATIVE_MIC_JS = """
+        (function(){
+          if (window.__floatNativeMicShim) return;
+          if (!window.AndroidShell || typeof AndroidShell.nativeRecStart !== 'function') return;
+          var md = navigator.mediaDevices;
+          if (!md || typeof md.getUserMedia !== 'function') return;
+          window.__floatNativeMicShim = true;
+
+          var OrigMR = window.MediaRecorder;
+          var origGUM = md.getUserMedia.bind(md);
+          var audioCtx = null;
+
+          function dummyStream(){
+            if (!audioCtx) {
+              var Ctx = window.AudioContext || window.webkitAudioContext;
+              if (!Ctx) throw new Error('no AudioContext');
+              audioCtx = new Ctx();
+            }
+            var stream = audioCtx.createMediaStreamDestination().stream;
+            try { Object.defineProperty(stream, '__floatNativeMic', { value: true }); }
+            catch (e) { stream.__floatNativeMic = true; }
+            return stream;
+          }
+
+          md.getUserMedia = function(constraints){
+            return origGUM(constraints).catch(function(err){
+              if (!constraints || !constraints.audio) throw err;
+              window.__floatNativeMicReason = String((err && err.name) || err);
+              return dummyStream();
+            });
+          };
+
+          function NativeRecorder(stream){
+            var self = this;
+            this.stream = stream;
+            this.mimeType = 'audio/wav';
+            this.state = 'inactive';
+            this.ondataavailable = null;
+            this.onstop = null;
+            this.onerror = null;
+            this.start = function(){
+              var ok = false;
+              try { ok = AndroidShell.nativeRecStart() === true; } catch (e) { ok = false; }
+              if (!ok) {
+                self.state = 'inactive';
+                window.__floatNativeMicReason = 'nativeRecStart failed';
+                try { self.onerror && self.onerror(new Event('error')); } catch (e) {}
+                return;
+              }
+              self.state = 'recording';
+            };
+            this.stop = function(){
+              if (self.state === 'inactive') {
+                try { self.onstop && self.onstop(new Event('stop')); } catch (e) {}
+                return;
+              }
+              self.state = 'inactive';
+              var b64 = '';
+              try { b64 = AndroidShell.nativeRecStop() || ''; } catch (e) { b64 = ''; }
+              try {
+                if (b64) {
+                  var bin = atob(b64), n = bin.length, arr = new Uint8Array(n);
+                  for (var i = 0; i < n; i++) arr[i] = bin.charCodeAt(i);
+                  var blob = new Blob([arr], { type: 'audio/wav' });
+                  self.ondataavailable && self.ondataavailable({ data: blob });
+                }
+              } catch (e) {}
+              try { self.onstop && self.onstop(new Event('stop')); } catch (e) {}
+            };
+            this.pause = function(){};
+            this.resume = function(){};
+            this.requestData = function(){};
+          }
+
+          function ShellMediaRecorder(stream, options){
+            if (stream && stream.__floatNativeMic) return new NativeRecorder(stream);
+            return new OrigMR(stream, options);
+          }
+          ShellMediaRecorder.isTypeSupported = function(type){
+            try { return OrigMR.isTypeSupported ? OrigMR.isTypeSupported(type) : false; }
+            catch (e) { return false; }
+          };
+          ShellMediaRecorder.prototype = OrigMR.prototype;
+          window.MediaRecorder = ShellMediaRecorder;
+        })();
+        """
+
         /** 外部 App（如桌宠）唤起本壳用的自定义 scheme：floatshell://open?url=<站内地址> */
         const val DEEP_LINK_SCHEME = "floatshell"
         /**
@@ -294,7 +393,12 @@ class MainActivity : AppCompatActivity() {
 
     private fun grantWebPermission(request: android.webkit.PermissionRequest, resources: Array<String>) {
         runCatching { request.grant(resources) }
-            .onSuccess { android.util.Log.i("FloatPerm", "grant ${resources.joinToString()}") }
+            .onSuccess {
+                android.util.Log.i("FloatPerm", "grant ${resources.joinToString()}")
+                if (resources.any { it == android.webkit.PermissionRequest.RESOURCE_AUDIO_CAPTURE }) {
+                    runCatching { Toast.makeText(this, "已允许网页使用麦克风", Toast.LENGTH_SHORT).show() }
+                }
+            }
             .onFailure { android.util.Log.w("FloatPerm", "grant failed", it) }
     }
 
@@ -322,6 +426,44 @@ class MainActivity : AppCompatActivity() {
      * （cordova-android #178 记录的同一现象）。等权限先到手，后面每次请求都是
      * 「权限齐全 → 同步 grant」，走的是最短、最稳的那条路。
      */
+    /**
+     * 清掉 Chromium 持久化在本机 profile 里的「麦克风/摄像头被拒」记录。
+     *
+     * 1.0.13 那次拒绝不只是一次回调失败：Chromium 会把结果按 origin 写进
+     * app_webview/Default/Preferences 的 content_settings.exceptions，
+     * 之后页面再 getUserMedia 会直接失败、连 onPermissionRequest 都不再回调。
+     * 所以光在 1.0.14 里「提前把系统权限要到手」并不能救，必须把这条记录抹掉。
+     *
+     * 只删这两类豁免，其余站点设置、Cookie、IndexedDB（聊天记录）一律不动。
+     * 必须在 WebView 初始化之前调用——Chromium 打开这个文件后就不会再读它。
+     */
+    private fun clearStoredMediaDenials() {
+        runCatching {
+            val prefs = File(dataDir, "app_webview/Default/Preferences")
+            if (!prefs.exists() || prefs.length() <= 0L) return@runCatching
+            val root = org.json.JSONObject(prefs.readText())
+            val exceptions = root.optJSONObject("profile")
+                ?.optJSONObject("content_settings")
+                ?.optJSONObject("exceptions")
+                ?: return@runCatching
+            var removed = 0
+            for (bucket in listOf("media_stream_mic", "media_stream_camera")) {
+                val node = exceptions.optJSONObject(bucket) ?: continue
+                val keys = node.keys()
+                val names = mutableListOf<String>()
+                while (keys.hasNext()) names.add(keys.next())
+                names.forEach { name ->
+                    node.remove(name)
+                    removed++
+                }
+            }
+            if (removed > 0) {
+                prefs.writeText(root.toString())
+                android.util.Log.i("FloatPerm", "cleared stored media denials count=$removed")
+            }
+        }.onFailure { android.util.Log.w("FloatPerm", "clear stored media denials failed", it) }
+    }
+
     private fun ensureMicPermissionEarly() {
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) return
         runCatching {
@@ -329,8 +471,7 @@ class MainActivity : AppCompatActivity() {
         }.onFailure { android.util.Log.w("FloatPerm", "early mic request failed", it) }
     }
 
-    private fun webResourcePermissions(resource: String): List<String> = when (resource) {
-        android.webkit.PermissionRequest.RESOURCE_AUDIO_CAPTURE -> listOf(Manifest.permission.RECORD_AUDIO)
+    private fun webResourcePermissions(resource: String): List<String> = when (resource) {        android.webkit.PermissionRequest.RESOURCE_AUDIO_CAPTURE -> listOf(Manifest.permission.RECORD_AUDIO)
         android.webkit.PermissionRequest.RESOURCE_VIDEO_CAPTURE -> listOf(Manifest.permission.CAMERA)
         else -> emptyList()
     }
@@ -375,6 +516,9 @@ class MainActivity : AppCompatActivity() {
         // Chromium 已经打开 LevelDB，复制出来的可能是一份正在写的半成品。
         IdbSnapshot.prepareBeforeWebView(this)
 
+        // 同样必须早于 WebView 初始化：把上次被拒的麦克风记录从 Chromium profile 里抹掉
+        clearStoredMediaDenials()
+
         // 外层容器：decorFits=false 后系统不再替 App 避让键盘，由容器底部内边距
         // 把键盘高度让出来（WebView 随之变矮），网页收到 resize 后输入栏自动上移。
         webView = WebView(this)
@@ -392,6 +536,10 @@ class MainActivity : AppCompatActivity() {
             )
         }
         setContentView(rootContainer)
+        // 启动报一句版本号：升级到底有没有生效，一眼就能看见，不用再去翻设置
+        webView.postDelayed({
+            runCatching { Toast.makeText(this, "Float 壳 v$VERSION", Toast.LENGTH_SHORT).show() }
+        }, 900)
         // 挂上 insets 监听：状态栏高度注入 + 键盘避让都靠它。必须在 setContentView 之后，
         // 此时 rootContainer 已初始化，监听回调里才能安全地给它设内边距。
         observeWindowInsets()
@@ -424,6 +572,8 @@ class MainActivity : AppCompatActivity() {
             override fun onPageFinished(view: WebView, url: String) {
                 // blob 导出拦截脚本：页面每次加载完注入一次；注入后同文档内的路由切换仍有效
                 runCatching { view.evaluateJavascript(BLOB_SAVER_JS, null) }
+                // 原生录音垫片：只在 WebView 麦克风失败时接管，成功的机型完全不受影响
+                runCatching { view.evaluateJavascript(NATIVE_MIC_JS, null) }
             }
 
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
@@ -717,6 +867,22 @@ class MainActivity : AppCompatActivity() {
     inner class ShellBridge {
         @JavascriptInterface
         fun getVersion(): String = VERSION
+
+        // ── 原生录音（WebView 麦克风授权的兜底通道）────────
+        // 系统级 RECORD_AUDIO 一直是允许的，走这里就能绕开 WebView 那层
+        // PermissionRequest。网页侧由注入的 NATIVE_MIC_JS 自动接上，页面代码不用改。
+
+        /** 开始原生录音（16k 单声道 WAV）。返回 false 表示设备无可用输入。 */
+        @JavascriptInterface
+        fun nativeRecStart(): Boolean = runCatching { NativeMic.start() }.getOrDefault(false)
+
+        /** 停止并把 WAV 转成 base64 返回；没录到内容返回空串。 */
+        @JavascriptInterface
+        fun nativeRecStop(): String = runCatching { NativeMic.stop() }.getOrDefault("")
+
+        /** 丢弃当前录音（页面取消按住时调用）。 */
+        @JavascriptInterface
+        fun nativeRecCancel(): Boolean = runCatching { NativeMic.cancel() }.getOrDefault(false)
 
         /** 实测系统状态栏高度（CSS px）。页面侧兜底轮询用；主要注入路径见 injectStatusBarHeight。 */
         @JavascriptInterface

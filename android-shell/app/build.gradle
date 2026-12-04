@@ -28,8 +28,10 @@ android {
         // 1.0.12：截屏可选收件人；位置感知；睡眠（Health Connect）。
         // 1.0.13：补齐 blob 导出（a[download] + blob:）落盘，插件里的语音导出也能存进「下载」。
         // 1.0.14：麦克风权限提前申请；PermissionRequest 过期/卡死的锁改成可恢复；权限过程写日志。
-        versionCode 13
-        versionName "1.0.14"
+        // 1.0.15：清掉 Chromium profile 里记着的「麦克风被拒」；WebView 拿不到麦时自动改走
+        //         原生 AudioRecord 录音（页面代码不用改）；启动弹版本号、授权成功也弹一句。
+        versionCode 14
+        versionName "1.0.15"
         buildConfigField "String", "SITE_URL", "\"${siteUrl}\""
     }
 
