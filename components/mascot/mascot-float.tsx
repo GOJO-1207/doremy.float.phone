@@ -1044,9 +1044,9 @@ export function MascotFloat() {
             {!running && (
               <span className="mascot-tool-step-result" title={label}>{label.slice(0, 80)}{label.length > 80 ? "…" : ""}</span>
             )}
-            {/* 摘要被 CSS 省略号截断，长度判断靠不住：完成的卡片一律给箭头，点了就能看全文 */}
+            {/* 摘要被 CSS 省略号截断：完成的卡片一律给一个能看见的「展开」胶囊 */}
             {!running && (
-              <span className="mascot-tool-step-caret" aria-hidden="true">{expanded ? "▴" : "▾"}</span>
+              <span className="mascot-tool-step-toggle" aria-hidden="true">{expanded ? "收起" : "展开"}</span>
             )}
             {expanded && (
               <button
@@ -1842,11 +1842,17 @@ export function MascotFloat() {
           white-space: nowrap;
           min-width: 0;
         }
-        .mascot-tool-step-caret {
+        .mascot-tool-step-toggle {
           flex-shrink: 0;
-          margin-left: 2px;
-          color: var(--mascot-text-dim, rgba(255,255,255,0.45));
-          font-size: calc(10px*var(--app-text-scale,1));
+          margin-left: auto;
+          padding: 1px 6px;
+          border-radius: 999px;
+          border: 1px solid var(--c-text, currentColor);
+          color: var(--c-text, currentColor);
+          opacity: 0.75;
+          font-size: calc(9.5px*var(--app-text-scale,1));
+          line-height: 1.5;
+          white-space: nowrap;
         }
         .mascot-tool-step[data-expanded="1"] {
           -webkit-user-select: text;
@@ -1864,7 +1870,8 @@ export function MascotFloat() {
           border: none;
           border-radius: 50%;
           background: transparent;
-          color: var(--mascot-text-dim, rgba(255,255,255,0.45));
+          color: var(--c-text, inherit);
+          opacity: 0.75;
           font-size: calc(14px*var(--app-text-scale,1));
           line-height: 1;
           cursor: pointer;
