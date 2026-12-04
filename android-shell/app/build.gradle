@@ -7,6 +7,11 @@ plugins {
 // 没有配置时 release 构建产出未签名 APK，debug 构建始终可直接安装测试。
 def ksFile = System.getenv("SHELL_KEYSTORE_FILE")
 def siteUrl = (System.getenv("SHELL_SITE_URL") ?: "https://example.invalid").replaceAll('/+$', '')
+// 站点地址漏设会打进 example.invalid，装完就是「网页无法打开 ERR_NAME_NOT_RESOLVED」。
+// 发布包（release）不允许带占位地址：宁可编不过，也别再打出一个装上去白屏的包。
+if (siteUrl.contains("example.invalid") && gradle.startParameter.taskNames.any { it.toLowerCase().contains("release") }) {
+    throw new GradleException("SHELL_SITE_URL 没设置，release 包会指向 example.invalid。请先 export SHELL_SITE_URL=https://<站点>")
+}
 
 android {
     namespace 'app.floatphone.shell'
@@ -28,10 +33,11 @@ android {
         // 1.0.12：截屏可选收件人；位置感知；睡眠（Health Connect）。
         // 1.0.13：补齐 blob 导出（a[download] + blob:）落盘，插件里的语音导出也能存进「下载」。
         // 1.0.14：麦克风权限提前申请；PermissionRequest 过期/卡死的锁改成可恢复；权限过程写日志。
+        // 1.0.16：修 1.0.15 打包漏设站点地址（SITE_URL 落到 example.invalid）的问题。
         // 1.0.15：清掉 Chromium profile 里记着的「麦克风被拒」；WebView 拿不到麦时自动改走
         //         原生 AudioRecord 录音（页面代码不用改）；启动弹版本号、授权成功也弹一句。
-        versionCode 14
-        versionName "1.0.15"
+        versionCode 15
+        versionName "1.0.16"
         buildConfigField "String", "SITE_URL", "\"${siteUrl}\""
     }
 
