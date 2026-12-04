@@ -729,6 +729,27 @@ export function MascotChatRoom({ onBack, onDeleted }: MascotChatRoomProps) {
         setActiveMascotMessageIndex(rawIndex);
     }, [chat.isThinking]);
 
+    // 工具回执卡：轻点展开全文。pointerdown 里 preventDefault 会压掉 click，只能在抬手判。
+    const [expandedToolKey, setExpandedToolKey] = useState<string | null>(null);
+    const toolTapStartRef = useRef<{ x: number; y: number } | null>(null);
+
+    const handleToolCardPointerUp = useCallback((event: ReactPointerEvent, stepKey: string) => {
+        const start = toolTapStartRef.current;
+        toolTapStartRef.current = null;
+        longPressStartRef.current = null;
+        if (longPressTimerRef.current) {
+            clearTimeout(longPressTimerRef.current);
+            longPressTimerRef.current = null;
+        }
+        if (longPressTriggeredRef.current) {
+            longPressTriggeredRef.current = false;
+            return;
+        }
+        if (!start) return;
+        if (Math.abs(event.clientX - start.x) > 10 || Math.abs(event.clientY - start.y) > 10) return;
+        setExpandedToolKey((prev) => (prev === stepKey ? null : stepKey));
+    }, []);
+
     const cancelMascotLongPress = useCallback(() => {
         longPressStartRef.current = null;
         longPressTriggeredRef.current = false;
@@ -1040,12 +1061,17 @@ export function MascotChatRoom({ onBack, onDeleted }: MascotChatRoomProps) {
                         const toolSummary = running
                             ? `正在调用 ${shownName}…`
                             : `${shownName}${label && label !== shownName ? `：${label.slice(0, 80)}${label.length > 80 ? "…" : ""}` : ""}`;
+                        const stepKey = `${rawIndex}-${msg.createdAt || ""}`;
+                        const expanded = expandedToolKey === stepKey;
                         return (
-                            <div key={`${rawIndex}-${msg.createdAt || ""}`} className="chat-msg-wrapper" data-role="system">
+                            <div key={stepKey} className="chat-msg-wrapper" data-role="system">
                                 <div
                                     className="mascot-tool-result-card"
-                                    onPointerDown={(event) => handleMascotMessagePointerDown(event, rawIndex)}
-                                    onPointerUp={handleMascotMessagePointerUp}
+                                    onPointerDown={(event) => {
+                                        toolTapStartRef.current = { x: event.clientX, y: event.clientY };
+                                        handleMascotMessagePointerDown(event, rawIndex);
+                                    }}
+                                    onPointerUp={(event) => handleToolCardPointerUp(event, stepKey)}
                                     onPointerCancel={cancelMascotLongPress}
                                     onPointerLeave={cancelMascotLongPress}
                                     onPointerMove={handleMascotMessagePointerMove}
@@ -1060,6 +1086,12 @@ export function MascotChatRoom({ onBack, onDeleted }: MascotChatRoomProps) {
                                     <div className="chat-sys-msg relative truncate" title={label}>
                                         {toolSummary}
                                     </div>
+                                    {!running && (
+                                        <div className="mascot-tool-expand-row">{expanded ? "收起全文 ▴" : "展开全文 ▾"}</div>
+                                    )}
+                                    {expanded && (
+                                        <div className="mascot-tool-full">{label}</div>
+                                    )}
                                     {renderImages(msg)}
                                 </div>
                             </div>
