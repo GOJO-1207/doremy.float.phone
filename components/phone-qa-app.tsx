@@ -10,6 +10,7 @@ import remarkBreaks from "remark-breaks";
 import { AppWindow, ArrowUp, BrushCleaning, Check, ChevronLeft, ChevronRight, Copy, Drama, FileCode2, FileText, Gamepad2, Github, Image as ImageIcon, Loader2, Menu, MoreVertical, Paperclip, Pencil, Pin, PinOff, Play, Plus, Square, Trash2, Wrench, X } from "lucide-react";
 import { getQaApiLogs, clearQaApiLogs, type DebugInfo } from "@/lib/api-log-store";
 import { QaFileCard } from "@/components/qa-file-card";
+import { fileToVisionDataUrl } from "@/lib/qa-image-attachment";
 import { parseQaFileMarker } from "@/lib/qa-computer-tools";
 import { mdiHammerWrench } from "@mdi/js";
 import { CustomAppRunner } from "@/components/app-market/custom-app-runner";
@@ -934,8 +935,11 @@ export function PhoneQaApp({ onClose, onNotice }: PhoneQaAppProps) {
     void sendQaMessage(text, images.length ? images : undefined, files.length ? files : undefined);
   }, [input, pendingImages, pendingFiles, snapshot.isGenerating, snapshot.isCompacting, autoGrow]);
 
-  // 附加图片：仅识图已开启的 API 显示入口；读为 dataURL，单张限 4MB
-  const handlePickImages = useCallback((files: FileList | null, target: "composer" | "edit") => {
+  // 附加图片：仅识图已开启的 API 显示入口；统一重编码成 JPEG，单张限 4MB
+  //
+  // 不能直接 readAsDataURL：iPhone 相册给的是 HEIC，data URL 读得出来但模型读不了，
+  // 一张图就能把这个会话的所有请求打成 400 Unsupported image_url format。
+  const handlePickImages = useCallback(async (files: FileList | null, target: "composer" | "edit") => {
     if (!files?.length) return;
     const setter = target === "edit" ? setEditImages : setPendingImages;
     for (const file of Array.from(files).slice(0, 6)) {
@@ -943,15 +947,15 @@ export function PhoneQaApp({ onClose, onNotice }: PhoneQaAppProps) {
         onNotice?.(`「${file.name}」超过 4MB，已跳过。`);
         continue;
       }
-      const reader = new FileReader();
-      reader.onload = () => {
-        const url = typeof reader.result === "string" ? reader.result : "";
-        if (url) setter((current) => (current.length >= 6 ? current : [...current, url]));
-      };
-      // 读不出时给出提示：WebView 壳拿不到文件内容时 onload 不会触发，
-      // 不接 onerror 就是「选完没有任何反应」，用户无从判断
-      reader.onerror = () => onNotice?.(`「${file.name}」读取失败，换一张图片试试。`);
-      reader.readAsDataURL(file);
+      const converted = await fileToVisionDataUrl(file);
+      if (!converted.ok) {
+        onNotice?.(converted.reason === "decode"
+          ? `「${file.name}」的格式手机浏览器解不开（常见于 HEIC），先转成 JPG 再发。`
+          : `「${file.name}」转换失败，换一张图片试试。`);
+        continue;
+      }
+      const url = converted.dataUrl;
+      setter((current) => (current.length >= 6 ? current : [...current, url]));
     }
   }, [onNotice]);
 

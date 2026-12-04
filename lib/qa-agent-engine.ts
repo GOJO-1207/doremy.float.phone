@@ -17,6 +17,7 @@ import type { ApiConfig } from "./settings-types";
 import { buildQaSystemPrompt } from "./qa-knowledge";
 import { createSseJsonParser } from "./sse-json";
 import { getQaMaxOutputTokens, getQaMaxRounds } from "./qa-prefs";
+import { splitVisionImages } from "./qa-image-attachment";
 import { parseToolCalls } from "./tool-executor";
 import {
     buildQaNativeNameMap,
@@ -479,13 +480,22 @@ export type QaContextEntry = {
 };
 
 /** user 条目内容：先拼接文本附件；带图片时再转多模态 parts。 */
+// 图片必须过一道白名单：工坊的图是原样存在会话里的（data URL），一旦某张图是
+// HEIC/读不出来的引用，原样塞进请求会让**整个请求**被拒：
+//   API Error 400 · messages[N].content[1]: Unsupported image_url format
+// 表现是「这个会话从此每句话都发不出去」，用户完全联想不到是那张图。
+// 主聊天的 llm-prompt-assembler 早就有同款兜底，工坊这边一直缺。
 function userEntryContent(entry: QaContextEntry): string | LLMContentPart[] {
     const fileBlocks = (entry.files ?? []).map((file) => `\n\n[附件：${file.name}]\n${file.content}`).join("");
-    const textContent = `${entry.content}${fileBlocks}`;
-    if (!entry.images?.length) return textContent;
+    const { usable: usableImages, droppedCount } = splitVisionImages(entry.images);
+    const omitted = droppedCount > 0
+        ? `\n\n[另有 ${droppedCount} 张图片当前格式无法读取，已省略；如需我看图，请重新发一次]`
+        : "";
+    const textContent = `${entry.content}${fileBlocks}${omitted}`;
+    if (!usableImages.length) return textContent;
     return [
         { type: "text", text: textContent },
-        ...entry.images.map((url) => ({ type: "image_url" as const, image_url: { url } })),
+        ...usableImages.map((url) => ({ type: "image_url" as const, image_url: { url } })),
     ];
 }
 
