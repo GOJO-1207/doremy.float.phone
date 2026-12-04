@@ -240,7 +240,7 @@ export function GroupCallScreen({ type, session, characters, onEnd, initiator = 
     };
 
     // ── Conversation turn ────────────────────────────
-    const runConversationTurn = useCallback(async (userText?: string) => {
+    const runConversationTurn = useCallback(async (userText?: string, userVoiceMood?: string) => {
         if (userText) {
             // 用户开口：自动搭话重新计数（上限按「你开口后」重新算）
             autoChatNotifyRef.current?.userSpoke();
@@ -248,6 +248,8 @@ export function GroupCallScreen({ type, session, characters, onEnd, initiator = 
                 sessionId: session.id, role: "user", content: userText,
                 // 标记来源为通话：折叠只收这类消息
                 origin: "call",
+                // 语气速写只给模型看，气泡里仍是她说的话
+                mediaData: userVoiceMood ? { voiceMood: userVoiceMood } : undefined,
             });
             messagesRef.current = [...messagesRef.current, userMsg];
             // 通知聊天室刷新（通话屏在聊天室之外，不广播就要等挂断才同步）
@@ -458,7 +460,7 @@ export function GroupCallScreen({ type, session, characters, onEnd, initiator = 
         onTranscribeStart: () => {
             if (stateRef.current === "USER_SPEAKING") setCallState("PROCESSING");
         },
-        onTranscript: (text) => { void runConversationTurn(text); },
+        onTranscript: (text, mood) => { void runConversationTurn(text, mood); },
         onError: (message) => {
             setSubtitles(prev => [...prev, { id: `stt-err-${Date.now()}`, role: "assistant", text: `⚠️ ${message}` }]);
             if (stateRef.current === "USER_SPEAKING" || stateRef.current === "PROCESSING") {

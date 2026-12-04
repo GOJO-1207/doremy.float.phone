@@ -8,6 +8,7 @@
 
 import { loadBindingConfig, loadVoiceConfigs, resolveBinding } from "./settings-storage";
 import type { VoiceApiConfig } from "./settings-types";
+import { toVoiceMoodConfig, type VoiceMoodConfig } from "./voice-mood";
 
 export type CloudSttConfig = {
     baseUrl: string;
@@ -47,6 +48,26 @@ export function resolveCloudSttConfig(characterId?: string): CloudSttConfig | nu
     for (const config of configs) {
         const cloud = toCloudSttConfig(config);
         if (cloud) return cloud;
+    }
+    return null;
+}
+
+/**
+ * 解析语气识别配置：与转写用同一条语音配置、同一个地址与密钥，
+ * 只是模型名换成 moodModel。没填就返回 null（整条语气链关闭）。
+ */
+export function resolveVoiceMoodConfig(characterId?: string): VoiceMoodConfig | null {
+    const configs = loadVoiceConfigs();
+    if (characterId) {
+        const bindings = loadBindingConfig();
+        const slot = resolveBinding(bindings, characterId, "chat");
+        const bound = configs.find(c => c.id === slot.voiceConfigId);
+        const fromBound = toVoiceMoodConfig(bound);
+        if (fromBound) return fromBound;
+    }
+    for (const config of configs) {
+        const mood = toVoiceMoodConfig(config);
+        if (mood) return mood;
     }
     return null;
 }

@@ -165,6 +165,8 @@ export type VoiceApiConfig = {
     region?: string;
     model?: string;
     sttModel?: string;
+    /** 语气识别模型（可选）：填了才会在通话录音后额外做一次「语气速写」，留空整条链关闭。 */
+    moodModel?: string;
     defaultVoice: string;
     languageBoost?: string;
     /** Minimax voice_setting.speed. Missing values keep the legacy 1.0x behavior. */

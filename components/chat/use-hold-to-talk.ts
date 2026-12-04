@@ -7,10 +7,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
     resolveCloudSttConfig,
+    resolveVoiceMoodConfig,
     startCallRecording,
     transcribeAudioBlob,
     type ActiveCallRecording,
 } from "@/lib/stt-cloud";
+import { describeVoiceMood } from "@/lib/voice-mood";
 
 export type HoldToTalkRecState = "idle" | "recording" | "transcribing";
 
@@ -25,8 +27,12 @@ export type HoldToTalkOptions = {
     onRecordingStart?: () => void;
     /** 松手后进入转写阶段 */
     onTranscribeStart?: () => void;
-    /** 转写成功，text 非空 */
-    onTranscript: (text: string) => void;
+    /**
+     * 转写成功，text 非空。
+     * mood 是「语气速写」旁注（如「声音发闷、带鼻音，停顿多」），拿不到就是 undefined——
+     * 它只是锦上添花，转写失败才叫失败。
+     */
+    onTranscript: (text: string, mood?: string) => void;
     /** 录音/转写失败或被丢弃（太短、没声音）。UI 应回到待命态 */
     onError?: (message: string) => void;
 };
@@ -107,12 +113,19 @@ export function useHoldToTalk(options: HoldToTalkOptions): HoldToTalkHandle {
             if (!blob) { fail("没有录到声音"); return; }
             const config = resolveCloudSttConfig(optionsRef.current.characterId);
             if (!config) { fail("未找到可用的语音识别配置"); return; }
-            const text = await transcribeAudioBlob(blob, config);
+            // 转写与语气速写并行：语气识别失败/超时绝不影响转写结果
+            const moodConfig = resolveVoiceMoodConfig(optionsRef.current.characterId);
+            const [text, mood] = await Promise.all([
+                transcribeAudioBlob(blob, config),
+                moodConfig
+                    ? describeVoiceMood(blob, moodConfig).catch(() => "")
+                    : Promise.resolve(""),
+            ]);
             if (!mountedRef.current) return;
             setRecState("idle");
             if (!text.trim()) { fail("没有识别到内容"); return; }
             setError("");
-            optionsRef.current.onTranscript(text.trim());
+            optionsRef.current.onTranscript(text.trim(), mood.trim() || undefined);
         } catch (e) {
             fail(e instanceof Error ? e.message : String(e));
         }

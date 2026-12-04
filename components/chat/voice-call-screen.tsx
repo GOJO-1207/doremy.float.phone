@@ -475,7 +475,7 @@ export function VoiceCallScreen({ session, character, onEnd, onConnect, initiato
 
     // ── Full conversation turn ──────────────────────
 
-    const runConversationTurn = useCallback(async (userText?: string) => {
+    const runConversationTurn = useCallback(async (userText?: string, userVoiceMood?: string) => {
         // 用户开口：自动搭话重新计数（上限按「你开口后」重新算）
         if (userText) {
             autoTurnsRef.current = 0;
@@ -489,6 +489,8 @@ export function VoiceCallScreen({ session, character, onEnd, onConnect, initiato
                 sessionId: session.id,
                 role: "user",
                 content: userText,
+                // 语气速写只给模型看，气泡里仍是她说的话
+                mediaData: userVoiceMood ? { voiceMood: userVoiceMood } : undefined,
                 // 标记来源为通话：折叠只收这类消息，通话期间在聊天室发的留在时间流
                 origin: "call",
             });
@@ -799,7 +801,7 @@ export function VoiceCallScreen({ session, character, onEnd, onConnect, initiato
         onTranscribeStart: () => {
             if (stateRef.current === "USER_SPEAKING") setCallState("PROCESSING");
         },
-        onTranscript: (text) => { void runConversationTurn(text); },
+        onTranscript: (text, mood) => { void runConversationTurn(text, mood); },
         onError: () => {
             if (stateRef.current === "USER_SPEAKING" || stateRef.current === "PROCESSING") {
                 setCallState("IDLE");

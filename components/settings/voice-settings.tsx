@@ -737,6 +737,16 @@ export function VoiceSettings() {
                                                     />
                                                     <span className="menu-desc ml-1">通话「按住说话」用它把录音转成文字（非 iOS 设备生效），走同一个接口地址与密钥</span>
                                                 </div>
+                                                <div className="flex flex-col gap-1">
+                                                    <label className="menu-desc ml-1">语气识别模型（可选）</label>
+                                                    <Input
+                                                        type="text"
+                                                        value={config.moodModel || ""}
+                                                        onChange={(e) => updateConfig(config.id, { moodModel: e.target.value })}
+                                                        placeholder="留空关闭，例如 qwen2-audio-7b-instruct"
+                                                    />
+                                                    <span className="menu-desc ml-1">填了才会在每次按住说话后多跑一次「语气速写」：笑声、哭腔、鼻音、停顿、背景声。走同一个接口地址与密钥，只把标签交给模型参考；失败不影响转写。</span>
+                                                </div>
                                             </>
                                         )}
 

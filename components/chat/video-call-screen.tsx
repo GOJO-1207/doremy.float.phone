@@ -478,11 +478,18 @@ export function VideoCallScreen({ session, character, onEnd, onConnect, initiato
 
     // ── Full conversation turn ──────────────────────
 
-    const runConversationTurn = useCallback(async (userText?: string) => {
+    const runConversationTurn = useCallback(async (userText?: string, userVoiceMood?: string) => {
         if (userText) {
             // 用户开口：自动搭话重新计数（上限按「你开口后」重新算）
             autoChatNotifyRef.current?.userSpoke();
-            const userMsg = pushChatMessage({ sessionId: session.id, role: "user", content: userText, origin: "call" });
+            const userMsg = pushChatMessage({
+                sessionId: session.id,
+                role: "user",
+                content: userText,
+                origin: "call",
+                // 语气速写只给模型看，气泡里仍是她说的话
+                mediaData: userVoiceMood ? { voiceMood: userVoiceMood } : undefined,
+            });
             messagesRef.current = [...messagesRef.current, userMsg];
             // 通知聊天室刷新（通话屏在聊天室之外，不广播就要等挂断才同步）
             window.dispatchEvent(new CustomEvent("chat-messages-updated", { detail: { sessionId: session.id } }));
@@ -675,7 +682,7 @@ export function VideoCallScreen({ session, character, onEnd, onConnect, initiato
         onTranscribeStart: () => {
             if (stateRef.current === "USER_SPEAKING") setCallState("PROCESSING");
         },
-        onTranscript: (text) => { void runConversationTurn(text); },
+        onTranscript: (text, mood) => { void runConversationTurn(text, mood); },
         onError: () => {
             if (stateRef.current === "USER_SPEAKING" || stateRef.current === "PROCESSING") {
                 setCallState("IDLE");

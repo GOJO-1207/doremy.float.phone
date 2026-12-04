@@ -552,6 +552,10 @@ function pushChronologicalShortTermBlocks(params: {
             }
         }
 
+        // 语音输入的语气旁注：user 消息没有 mediaType，所以放在 mediaType 分支之外
+        const moodSuffix = voiceMoodSuffix(msg);
+        if (moodSuffix) body = `${body}\n${moodSuffix}`;
+
         if (!body.trim() && !imageUrl) return;
 
         const isAssistantImage = imageUrl && msg.role === "assistant" && msg.mediaType === "media_file";
@@ -1013,6 +1017,10 @@ export function assemblePromptPayload(input: AssemblerInput): LLMMessage[] {
                 }
             }
 
+            // 语音输入的语气旁注（同主路径，放在 mediaType 分支之外才覆盖纯文本消息）
+            const moodSuffix = voiceMoodSuffix(msg);
+            if (moodSuffix) body = `${body}\n${moodSuffix}`;
+
             // 仿真拉黑：被用户拒收的角色消息在提示词历史里显式标注，
             // 模型每轮都能看到自己消息被拒收的直接证据，持续保持被拉黑的知情状态
             if (msg.role === "assistant" && msg.status === "rejected") {
@@ -1154,6 +1162,20 @@ export function assemblePromptPayload(input: AssemblerInput): LLMMessage[] {
 // ── Rich Media History Formatting ──────────────────────────
 
 /** Format a rich-media message as bracket text for LLM context. */
+/**
+ * 通话语音的「语气速写」旁注（一级耳朵）。
+ *
+ * 只对用户消息生效，且只在进提示词时追加——聊天里看到的仍是她说的话，
+ * 模型多看到一行观察。措辞刻意写成「观察」而非「诊断」，并明确说这是设备猜测、
+ * 别当事实追问，避免它每句都「我听见你在哭」。
+ */
+function voiceMoodSuffix(msg: ChatMessage): string {
+    if (msg.role !== "user") return "";
+    const mood = msg.mediaData?.voiceMood?.trim();
+    if (!mood) return "";
+    return `（语音输入的语气，设备听感、仅供参考：${mood}。属实就顺着语气回应，不属实就当我没说，别追问。）`;
+}
+
 export function formatRichMediaForHistory(msg: ChatMessage, userName: string, charName: string, isGroup?: boolean): string {
     const d = msg.mediaData;
     switch (msg.mediaType) {
