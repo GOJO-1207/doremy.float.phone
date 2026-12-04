@@ -278,18 +278,55 @@ class MainActivity : AppCompatActivity() {
     // WebView 权限请求：先要系统运行时权限，拿到后再转授给页面。
     // 不实现 onPermissionRequest 时 WebView 会静默拒绝，页面永远拿不到麦克风。
     private var pendingWebPermissionRequest: android.webkit.PermissionRequest? = null
+    private var pendingWebPermissionAt = 0L
+
+    // 系统弹窗还没回来时又来一次请求：WebView 只允许一个弹窗，第二次直接拒。
+    // 超过这个时间还挂着，说明回调丢了（切后台、弹窗被手动关掉），作废它接新的。
+    private val pendingWebPermissionTtlMs = 15_000L
+
+    private fun clearPendingWebPermission(deny: Boolean) {
+        val stale = pendingWebPermissionRequest ?: return
+        pendingWebPermissionRequest = null
+        pendingWebPermissionAt = 0L
+        if (deny) runCatching { stale.deny() }
+        android.util.Log.i("FloatPerm", "clearPending deny=$deny")
+    }
+
+    private fun grantWebPermission(request: android.webkit.PermissionRequest, resources: Array<String>) {
+        runCatching { request.grant(resources) }
+            .onSuccess { android.util.Log.i("FloatPerm", "grant ${resources.joinToString()}") }
+            .onFailure { android.util.Log.w("FloatPerm", "grant failed", it) }
+    }
 
     private val webPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { _ ->
         val request = pendingWebPermissionRequest ?: return@registerForActivityResult
         pendingWebPermissionRequest = null
+        pendingWebPermissionAt = 0L
         val granted = request.resources.filter { resource ->
             webResourcePermissions(resource).all {
                 ContextCompat.checkSelfPermission(this, it) == PackageManager.PERMISSION_GRANTED
             }
         }
-        if (granted.isEmpty()) request.deny() else request.grant(granted.toTypedArray())
+        android.util.Log.i("FloatPerm", "system dialog back, granted=${granted.joinToString()}")
+        if (granted.isEmpty()) runCatching { request.deny() } else grantWebPermission(request, granted.toTypedArray())
+    }
+
+    /**
+     * 启动时就把麦克风运行时权限要到手，而不是等页面第一次按住说话才要。
+     *
+     * 原因：WebView 的 PermissionRequest 是「活」对象，系统弹窗期间它可能已经过期，
+     * 回来再 grant 会被拒；更糟的是 Chromium 会把这次拒绝记在该 origin 上，
+     * 之后页面每次 getUserMedia 都直接失败、连 onPermissionRequest 都不再回调
+     * （cordova-android #178 记录的同一现象）。等权限先到手，后面每次请求都是
+     * 「权限齐全 → 同步 grant」，走的是最短、最稳的那条路。
+     */
+    private fun ensureMicPermissionEarly() {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) return
+        runCatching {
+            webPermissionLauncher.launch(arrayOf(Manifest.permission.RECORD_AUDIO))
+        }.onFailure { android.util.Log.w("FloatPerm", "early mic request failed", it) }
     }
 
     private fun webResourcePermissions(resource: String): List<String> = when (resource) {
@@ -407,15 +444,40 @@ class MainActivity : AppCompatActivity() {
 
         webView.webChromeClient = object : WebChromeClient() {
             override fun onPermissionRequest(request: android.webkit.PermissionRequest) {
+                android.util.Log.i(
+                    "FloatPerm",
+                    "onPermissionRequest origin=${request.origin} resources=${request.resources.joinToString()}",
+                )
                 val supported = request.resources.filter { webResourcePermissions(it).isNotEmpty() }
-                if (supported.isEmpty()) { request.deny(); return }
+                if (supported.isEmpty()) { runCatching { request.deny() }; return }
                 val missing = supported.flatMap { webResourcePermissions(it) }
                     .distinct()
                     .filter { ContextCompat.checkSelfPermission(this@MainActivity, it) != PackageManager.PERMISSION_GRANTED }
-                if (missing.isEmpty()) { request.grant(supported.toTypedArray()); return }
-                if (pendingWebPermissionRequest != null) { request.deny(); return }
+                // 权限已经齐了：同步 grant，这是 WebView 最认的一条路，别绕系统弹窗
+                if (missing.isEmpty()) { grantWebPermission(request, supported.toTypedArray()); return }
+                // 上一个请求还挂着：弹窗正在显示就拒这一次（用户给完权限后页面会重试）；
+                // 挂太久说明回调已经丢了，作废它，用这次新的
+                val pending = pendingWebPermissionRequest
+                if (pending != null) {
+                    val age = System.currentTimeMillis() - pendingWebPermissionAt
+                    if (age < pendingWebPermissionTtlMs) {
+                        android.util.Log.i("FloatPerm", "another dialog in flight (${age}ms), deny this one")
+                        runCatching { request.deny() }
+                        return
+                    }
+                    clearPendingWebPermission(deny = true)
+                }
                 pendingWebPermissionRequest = request
+                pendingWebPermissionAt = System.currentTimeMillis()
                 webPermissionLauncher.launch(missing.toTypedArray())
+            }
+
+            override fun onPermissionRequestCanceled(request: android.webkit.PermissionRequest) {
+                if (pendingWebPermissionRequest === request) {
+                    pendingWebPermissionRequest = null
+                    pendingWebPermissionAt = 0L
+                }
+                android.util.Log.i("FloatPerm", "onPermissionRequestCanceled")
             }
 
             override fun onShowFileChooser(
@@ -478,6 +540,10 @@ class MainActivity : AppCompatActivity() {
         // 冷启动带深链（如来电接听）直接加载目标；否则加载首页
         webView.loadUrl(consumeOpenUrl(intent) ?: SITE_URL)
         ensurePushService()
+        // 麦克风权限提前要到手：等页面第一次按住说话再来要，会撞上
+        // 「系统弹窗期间 PermissionRequest 过期 → 被拒 → Chromium 记仇」那串坑。
+        // 放到首帧之后再要，避免在 onCreate 里直接 launch activity-result。
+        webView.post { ensureMicPermissionEarly() }
     }
 
     /** singleTask：App 已在运行时（如全屏来电页接听）通过 onNewIntent 送达深链 */
