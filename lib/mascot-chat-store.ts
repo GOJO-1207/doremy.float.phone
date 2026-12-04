@@ -25,6 +25,8 @@ const MASCOT_CHAT_STORE = "chat";
 const MASCOT_MESSAGES_KEY = "messages"; // 旧版单会话键，仅用于迁移
 const MASCOT_STATE_KEY = "state";
 const MAX_STORED_MASCOT_MESSAGES = 50;
+/** 单条工具回执进模型上下文的上限（字）。界面仍然显示全文。 */
+const MODEL_TOOL_TEXT_LIMIT = 1200;
 const MAX_MASCOT_SESSIONS = 30;
 
 export type MascotSession = {
@@ -683,10 +685,16 @@ export async function generateMascotReply({
                     if (result.success) mascotFillField({ field: call.name, value: result.data || "" });
 
                     const resultText = result.success ? (result.data || "完成") : (result.error || "未知错误");
+                    // 省 token：界面留全文（displayText），模型只看前 1200 字。
+                    // 依据：模型每轮都会重发整段历史，一条几千字的工具回执会被重复计费；
+                    // 而工具都支持按 id 精读，模型需要细节时可以再调一次，不必靠猜。
+                    const modelText = resultText.length > MODEL_TOOL_TEXT_LIMIT
+                        ? `${resultText.slice(0, MODEL_TOOL_TEXT_LIMIT)}\n…（回执过长已截断，仅保留前 ${MODEL_TOOL_TEXT_LIMIT} 字。需要具体字段请按 id 重新读取，不要凭猜测补全）`
+                        : resultText;
                     const updated = [...workingMessages];
                     updated[runningIdx] = {
                         role: "tool",
-                        text: resultText,
+                        text: modelText,
                         hidden: false,
                         displayText: resultText,
                         images: result.mediaAttachments?.filter((attachment) => attachment.type === "image").map((attachment) => attachment.url),

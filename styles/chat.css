@@ -7314,3 +7314,107 @@
   background: currentColor;
   animation: chat-stream-cursor-blink 1s steps(2, start) infinite;
 }
+/* ── 工具回执卡（整页 AI助手 / 小卷浮窗 共用） ── */
+.tr-single {
+  display: flex;
+  max-width: 100%;
+}
+.tr-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  max-width: min(88%, 440px);
+  min-width: 0;
+}
+.tr-pill {
+  max-width: 100%;
+  color: #5f6773;
+  background: rgba(0, 0, 0, 0.05);
+  font-size: calc(10.8px * var(--app-text-scale, 1));
+  line-height: 1.5;
+  padding: 3px 9px;
+  border-radius: 16px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.tr-pill-compact {
+  font-size: calc(10.2px * var(--app-text-scale, 1));
+}
+.tr-card[data-running="1"] .tr-pill {
+  opacity: 0.72;
+}
+.tr-more {
+  color: #8a929c;
+  font-size: calc(9.8px * var(--app-text-scale, 1));
+  line-height: 1.7;
+  padding: 0 8px;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.tr-full {
+  width: 100%;
+  box-sizing: border-box;
+  color: #5f6773;
+  background: rgba(0, 0, 0, 0.05);
+  border-radius: 10px;
+  padding: 6px 9px;
+  font-size: calc(11px * var(--app-text-scale, 1));
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 40vh;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.tr-group {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  max-width: min(88%, 440px);
+}
+.tr-group-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  border: none;
+  background: rgba(0, 0, 0, 0.045);
+  border-radius: 16px;
+  padding: 4px 10px;
+  color: #5f6773;
+  font-size: calc(10.4px * var(--app-text-scale, 1));
+  line-height: 1.5;
+  text-align: left;
+  cursor: pointer;
+}
+.tr-group-title {
+  flex: none;
+  font-weight: 500;
+}
+.tr-group-names {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  opacity: 0.7;
+}
+.tr-group-caret {
+  flex: none;
+  opacity: 0.8;
+}
+.tr-group-body {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding-left: 4px;
+}

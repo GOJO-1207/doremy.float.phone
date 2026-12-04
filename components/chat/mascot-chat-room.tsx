@@ -7,6 +7,7 @@ import { AlertCircle, ChevronLeft, Code, Image as ImageIcon, MessageSquare, More
 import { PageShell } from "@/components/ui/page-shell";
 import { ConfirmDialog } from "@/components/ui/modal";
 import { MediaPreviewOverlay } from "@/components/chat/media-preview-overlay";
+import { ToolReceiptGroup, type ToolReceiptEntry } from "@/components/mascot/tool-receipt";
 import { Input } from "@/components/ui/form";
 import CSSSchemeBar from "@/components/ui/css-scheme-picker";
 import { SessionCustomCSS } from "@/components/ui/session-custom-css";
@@ -491,6 +492,23 @@ export function MascotChatRoom({ onBack, onDeleted }: MascotChatRoomProps) {
         allVisibleMessageEntries.slice(-visibleMascotMessageCount)
     ), [allVisibleMessageEntries, visibleMascotMessageCount]);
     const hasMoreMascotMessages = allVisibleMessageEntries.length > visibleMessageEntries.length;
+    // 同一轮里连续的工具回执收成一组，免得一次列十几张卡；单独的仍按单卡渲染。
+    const messageBlocks = useMemo(() => {
+        type Block =
+            | { type: "msg"; key: string; msg: MascotMsg; rawIndex: number }
+            | { type: "tools"; key: string; items: Array<{ msg: MascotMsg; rawIndex: number }> };
+        const blocks: Block[] = [];
+        for (const entry of visibleMessageEntries) {
+            if (entry.msg.role !== "tool") {
+                blocks.push({ type: "msg", key: `${entry.rawIndex}-${entry.msg.createdAt || ""}`, ...entry });
+                continue;
+            }
+            const last = blocks[blocks.length - 1];
+            if (last && last.type === "tools") last.items.push(entry);
+            else blocks.push({ type: "tools", key: `tools-${entry.rawIndex}`, items: [entry] });
+        }
+        return blocks;
+    }, [visibleMessageEntries]);
     const latestVisibleChatMessage = [...chat.messages].reverse().find((msg) => !msg.hidden && msg.role !== "tool");
     const canGenerateReply = !chat.isThinking && latestVisibleChatMessage?.role === "user";
     const scrollSignature = useMemo(() => {
@@ -730,24 +748,23 @@ export function MascotChatRoom({ onBack, onDeleted }: MascotChatRoomProps) {
     }, [chat.isThinking]);
 
     // 工具回执卡：轻点展开全文。pointerdown 里 preventDefault 会压掉 click，只能在抬手判。
-    const [expandedToolKey, setExpandedToolKey] = useState<string | null>(null);
-    const toolTapStartRef = useRef<{ x: number; y: number } | null>(null);
+    const [expandedTools, setExpandedTools] = useState<Set<string>>(() => new Set());
+    const [openToolGroups, setOpenToolGroups] = useState<Set<string>>(() => new Set());
 
-    const handleToolCardPointerUp = useCallback((event: ReactPointerEvent, stepKey: string) => {
-        const start = toolTapStartRef.current;
-        toolTapStartRef.current = null;
-        longPressStartRef.current = null;
-        if (longPressTimerRef.current) {
-            clearTimeout(longPressTimerRef.current);
-            longPressTimerRef.current = null;
-        }
-        if (longPressTriggeredRef.current) {
-            longPressTriggeredRef.current = false;
-            return;
-        }
-        if (!start) return;
-        if (Math.abs(event.clientX - start.x) > 10 || Math.abs(event.clientY - start.y) > 10) return;
-        setExpandedToolKey((prev) => (prev === stepKey ? null : stepKey));
+    const toggleExpandedTool = useCallback((key: string) => {
+        setExpandedTools((prev) => {
+            const next = new Set(prev);
+            if (next.has(key)) next.delete(key); else next.add(key);
+            return next;
+        });
+    }, []);
+
+    const toggleToolGroup = useCallback((key: string) => {
+        setOpenToolGroups((prev) => {
+            const next = new Set(prev);
+            if (next.has(key)) next.delete(key); else next.add(key);
+            return next;
+        });
     }, []);
 
     const cancelMascotLongPress = useCallback(() => {
@@ -1053,50 +1070,46 @@ export function MascotChatRoom({ onBack, onDeleted }: MascotChatRoomProps) {
                         </svg>
                     </button>
                 )}
-                {visibleMessageEntries.map(({ msg, rawIndex }) => {
-                    if (msg.role === "tool") {
-                        const label = msg.displayText || msg.text || msg.toolDisplayName || msg.toolName || "工具";
-                        const shownName = msg.toolDisplayName || msg.toolName || "工具";
-                        const running = msg.toolSuccess === undefined;
-                        const toolSummary = running
-                            ? `正在调用 ${shownName}…`
-                            : `${shownName}${label && label !== shownName ? `：${label.slice(0, 80)}${label.length > 80 ? "…" : ""}` : ""}`;
-                        const stepKey = `${rawIndex}-${msg.createdAt || ""}`;
-                        const expanded = expandedToolKey === stepKey;
-                        return (
-                            <div key={stepKey} className="chat-msg-wrapper" data-role="system">
-                                <div
-                                    className="mascot-tool-result-card"
-                                    onPointerDown={(event) => {
-                                        toolTapStartRef.current = { x: event.clientX, y: event.clientY };
-                                        handleMascotMessagePointerDown(event, rawIndex);
-                                    }}
-                                    onPointerUp={(event) => handleToolCardPointerUp(event, stepKey)}
-                                    onPointerCancel={cancelMascotLongPress}
-                                    onPointerLeave={cancelMascotLongPress}
-                                    onPointerMove={handleMascotMessagePointerMove}
-                                    onContextMenu={(event) => {
+                {messageBlocks.map((block) => {
+                    if (block.type === "tools") {
+                        const entries: ToolReceiptEntry[] = block.items.map(({ msg, rawIndex }) => {
+                            const label = msg.displayText || msg.text || msg.toolDisplayName || msg.toolName || "工具";
+                            const shownName = msg.toolDisplayName || msg.toolName || "工具";
+                            const running = msg.toolSuccess === undefined;
+                            return {
+                                key: `${rawIndex}-${msg.createdAt || ""}`,
+                                name: shownName,
+                                summary: running
+                                    ? `正在调用 ${shownName}…`
+                                    : `${shownName}${label && label !== shownName ? `：${label.slice(0, 80)}${label.length > 80 ? "…" : ""}` : ""}`,
+                                full: label,
+                                running,
+                                images: renderImages(msg),
+                                menu: renderMascotContextMenu(rawIndex, msg.role),
+                                interaction: {
+                                    active: activeMascotMessageIndex === rawIndex,
+                                    onPointerDown: (event) => handleMascotMessagePointerDown(event, rawIndex),
+                                    onContextMenu: (event) => {
                                         event.preventDefault();
                                         event.stopPropagation();
                                         openMascotContextMenu(rawIndex, { x: event.clientX, y: event.clientY });
-                                    }}
-                                    {...(activeMascotMessageIndex === rawIndex ? { "data-active": "" } : {})}
-                                >
-                                    {renderMascotContextMenu(rawIndex, msg.role)}
-                                    <div className="chat-sys-msg relative truncate" title={label}>
-                                        {toolSummary}
-                                    </div>
-                                    {!running && (
-                                        <div className="mascot-tool-expand-row">{expanded ? "收起全文 ▴" : "展开全文 ▾"}</div>
-                                    )}
-                                    {expanded && (
-                                        <div className="mascot-tool-full">{label}</div>
-                                    )}
-                                    {renderImages(msg)}
-                                </div>
+                                    },
+                                },
+                            };
+                        });
+                        return (
+                            <div key={block.key} className="chat-msg-wrapper" data-role="system">
+                                <ToolReceiptGroup
+                                    entries={entries}
+                                    open={openToolGroups.has(block.key)}
+                                    onToggleGroup={() => toggleToolGroup(block.key)}
+                                    expandedEntries={expandedTools}
+                                    onToggleEntry={toggleExpandedTool}
+                                />
                             </div>
                         );
                     }
+                    const { msg, rawIndex } = block;
                     const isUser = msg.role === "user";
                     return (
                         <div key={`${rawIndex}-${msg.createdAt || ""}`} className="chat-msg-wrapper" data-role={isUser ? "user" : "assistant"}>

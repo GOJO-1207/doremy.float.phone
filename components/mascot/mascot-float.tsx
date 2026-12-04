@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useSyncExternalStore, useState } from "react";
-import type { PointerEvent as ReactPointerEvent } from "react";
+import type { PointerEvent as ReactPointerEvent, ReactNode } from "react";
 import {
   getMascotState,
   isMascotPanelOpen,
@@ -16,6 +16,7 @@ import { getMascotContext, subscribeMascotContext } from "@/lib/mascot-context";
 import { mascotNavigate, DIY_WIDGET_PREVIEW_EVENT, type DiyWidgetPreviewEventDetail, type DiyWidgetPreviewRequest } from "@/lib/mascot-events";
 import { DIY_WIDGET_GUARD_STYLE } from "@/components/widgets/diy-widget-renderer";
 import { MediaPreviewOverlay } from "@/components/chat/media-preview-overlay";
+import { ToolReceiptCard } from "@/components/mascot/tool-receipt";
 import {
   clearMascotToolHistoryMessages,
   deleteMascotMessageWithLinkedTools,
@@ -618,8 +619,15 @@ export function MascotFloat() {
   const [nineSliceCalibration, setNineSliceCalibration] = useState<NineSliceCalibrationEventDetail | null>(null);
   const [diyWidgetPreview, setDiyWidgetPreview] = useState<DiyWidgetPreviewRequest | null>(null);
   const [activeMascotMessageIndex, setActiveMascotMessageIndex] = useState<number | null>(null);
-  // 工具卡展开：键 = rawIndex-createdAt，同时只展开一张
-  const [expandedToolStepKey, setExpandedToolStepKey] = useState<string | null>(null);
+  // 工具卡展开：键 = rawIndex-createdAt，可同时展开多张
+  const [expandedTools, setExpandedTools] = useState<Set<string>>(() => new Set());
+  const toggleExpandedTool = useCallback((key: string) => {
+    setExpandedTools((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key); else next.add(key);
+      return next;
+    });
+  }, []);
   const msgLongPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const msgLongPressStartRef = useRef<{ x: number; y: number } | null>(null);
   const msgLongPressTriggeredRef = useRef(false);
@@ -879,27 +887,6 @@ export function MascotFloat() {
     }
   }, []);
 
-  // 工具卡点开展开：pointerdown 里 preventDefault() 会连带压掉兼容的 click 事件，
-  // 所以不能用 onClick，只能在抬手时自己判断"是轻点还是长按"。
-  const handleMascotToolStepPointerUp = useCallback((event: ReactPointerEvent, stepKey: string) => {
-    const start = toolStepTapStartRef.current;
-    toolStepTapStartRef.current = null;
-    msgLongPressStartRef.current = null;
-    if (msgLongPressTimerRef.current) {
-      clearTimeout(msgLongPressTimerRef.current);
-      msgLongPressTimerRef.current = null;
-    }
-    if (msgLongPressTriggeredRef.current) {
-      msgLongPressTriggeredRef.current = false;
-      return;
-    }
-    if (!start) return;
-    const dx = Math.abs(event.clientX - start.x);
-    const dy = Math.abs(event.clientY - start.y);
-    if (dx > 10 || dy > 10) return; // 当滚动处理
-    setExpandedToolStepKey((prev) => (prev === stepKey ? null : stepKey));
-  }, []);
-
   const handleMascotMessagePointerMove = useCallback((event: ReactPointerEvent) => {
     if (!msgLongPressStartRef.current) return;
     const dx = Math.abs(event.clientX - msgLongPressStartRef.current.x);
@@ -1005,86 +992,60 @@ export function MascotFloat() {
   const renderMascotMsg = ({ msg, rawIndex }: { msg: MascotMsg; rawIndex: number }) => {
     // 工具消息：渲染为紧凑步骤卡片
     if (msg.role === "tool") {
-      // toolSuccess 没设置 → 还在运行
       const running = msg.toolSuccess === undefined;
-      const success = msg.toolSuccess === true;
       const label = msg.displayText || msg.text || msg.toolDisplayName || msg.toolName || "工具";
       const shownName = msg.toolDisplayName || msg.toolName || "工具";
       const stepKey = `${rawIndex}-${msg.createdAt || ""}`;
-      const expanded = expandedToolStepKey === stepKey;
-      return (
-        <article
-          key={stepKey}
-          className="mascot-tool-step"
-          data-expanded={expanded ? "1" : undefined}
-          data-running={running ? "1" : undefined}
-          data-success={!running && success ? "1" : undefined}
-          data-error={!running && !success ? "1" : undefined}
-          onPointerDown={(event) => {
-            toolStepTapStartRef.current = { x: event.clientX, y: event.clientY };
-            handleMascotMessagePointerDown(event, rawIndex);
-          }}
-          onPointerUp={(event) => handleMascotToolStepPointerUp(event, stepKey)}
-          onPointerCancel={cancelMascotMessageLongPress}
-          onPointerLeave={cancelMascotMessageLongPress}
-          onPointerMove={handleMascotMessagePointerMove}
-          onContextMenu={(event) => {
-            event.preventDefault();
-            event.stopPropagation();
-            openMascotMessageMenu(rawIndex);
-          }}
-          {...(activeMascotMessageIndex === rawIndex ? { "data-active": "1" } : {})}
-        >
-          {renderMascotMessageMenu(rawIndex)}
-          <div className="mascot-tool-step-main">
-            <span className="mascot-tool-step-icon" aria-hidden="true">
-              {running ? "◌" : success ? "✓" : "✗"}
-            </span>
-            <span className="mascot-tool-step-name">{shownName}</span>
-            {!running && (
-              <span className="mascot-tool-step-result" title={label}>{label.slice(0, 80)}{label.length > 80 ? "…" : ""}</span>
-            )}
-            {expanded && (
-              <button
-                type="button"
-                className="mascot-tool-step-close"
-                aria-label="收起"
-                onClick={(event) => {
-                  event.stopPropagation();
-                  setExpandedToolStepKey(null);
-                }}
-                onPointerDown={(event) => event.stopPropagation()}
-              >
-                ×
-              </button>
-            )}
+      const summary = running
+        ? `正在调用 ${shownName}…`
+        : `${shownName}${label && label !== shownName ? `：${label.slice(0, 80)}${label.length > 80 ? "…" : ""}` : ""}`;
+      let imageNode: ReactNode = null;
+      if (msg.images && msg.images.length > 0) {
+        imageNode = (
+          <div className="mascot-tool-step-images">
+            {msg.images.map((ref, idx) => {
+              const url = imagePreviewCache[ref];
+              if (!url) return <div key={idx} className="mascot-msg-image mascot-msg-image-loading" />;
+              /* eslint-disable-next-line @next/next/no-img-element */
+              return (
+                <img
+                  key={idx}
+                  src={url}
+                  alt=""
+                  className="mascot-msg-image"
+                  style={{ cursor: "pointer" }}
+                  onClick={e => { e.stopPropagation(); setPreviewImageUrl(url); }}
+                />
+              );
+            })}
           </div>
-          {!running && (
-            <div className="mascot-tool-step-more">{expanded ? "收起全文 ▴" : "展开全文 ▾"}</div>
-          )}
-          {expanded && (
-            <div className="mascot-tool-step-full">{label}</div>
-          )}
-          {msg.images && msg.images.length > 0 && (
-            <div className="mascot-tool-step-images">
-              {msg.images.map((ref, idx) => {
-                const url = imagePreviewCache[ref];
-                if (!url) return <div key={idx} className="mascot-msg-image mascot-msg-image-loading" />;
-                /* eslint-disable-next-line @next/next/no-img-element */
-                return (
-                  <img
-                    key={idx}
-                    src={url}
-                    alt=""
-                    className="mascot-msg-image"
-                    style={{ cursor: "pointer" }}
-                    onClick={e => { e.stopPropagation(); setPreviewImageUrl(url); }}
-                  />
-                );
-              })}
-            </div>
-          )}
-        </article>
+        );
+      }
+      return (
+        <div key={stepKey} className="mascot-msg" data-role="tool">
+          <ToolReceiptCard
+            entry={{
+              key: stepKey,
+              name: shownName,
+              summary,
+              full: label,
+              running,
+              images: imageNode,
+              menu: renderMascotMessageMenu(rawIndex),
+              interaction: {
+                active: activeMascotMessageIndex === rawIndex,
+                onPointerDown: (event) => handleMascotMessagePointerDown(event, rawIndex),
+                onContextMenu: (event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  openMascotMessageMenu(rawIndex);
+                },
+              },
+            }}
+            expanded={expandedTools.has(stepKey)}
+            onToggle={toggleExpandedTool}
+          />
+        </div>
       );
     }
     // 跳过纯占位的 mascot 消息（如 "（调用工具中...）"），它们只是过渡，没有实际内容
