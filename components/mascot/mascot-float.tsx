@@ -1044,7 +1044,8 @@ export function MascotFloat() {
             {!running && (
               <span className="mascot-tool-step-result" title={label}>{label.slice(0, 80)}{label.length > 80 ? "…" : ""}</span>
             )}
-            {!running && label.length > 80 && (
+            {/* 摘要被 CSS 省略号截断，长度判断靠不住：完成的卡片一律给箭头，点了就能看全文 */}
+            {!running && (
               <span className="mascot-tool-step-caret" aria-hidden="true">{expanded ? "▴" : "▾"}</span>
             )}
             {expanded && (
