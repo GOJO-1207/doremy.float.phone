@@ -64,13 +64,65 @@ export type ActiveCallRecording = {
     cancel: () => void;
 };
 
+const MIC_ERROR_HINTS: Record<string, string> = {
+    NotAllowedError: "系统或网页拒绝了麦克风权限",
+    PermissionDeniedError: "系统或网页拒绝了麦克风权限",
+    NotFoundError: "这台设备没有可用的麦克风",
+    DevicesNotFoundError: "这台设备没有可用的麦克风",
+    NotReadableError: "麦克风被别的应用占着",
+    TrackStartError: "麦克风被别的应用占着",
+    AbortError: "采集被打断",
+    SecurityError: "页面不是安全上下文（需要 https）",
+    OverconstrainedError: "录音参数不被支持",
+    TypeError: "浏览器不支持音频采集",
+};
+
+/**
+ * 把 getUserMedia 的原始错误摊开写给人看。
+ * 原来一律显示「麦克风权限被拒绝或不可用」，等于把 name 丢了，
+ * 分不清是权限被拒、设备没有、还是被别的应用占着，排查只能靠猜。
+ */
+export function describeMicError(error: unknown): string {
+    const name = (error as { name?: string } | null)?.name || "Error";
+    const hint = MIC_ERROR_HINTS[name];
+    if (hint) return `${name}｜${hint}`;
+    const raw = (error as { message?: string } | null)?.message;
+    return `${name}｜${raw || "未知原因"}`;
+}
+
+/** 壳版本：安卓 WebView 的麦克风授权由壳的 onPermissionRequest 转授，壳太旧会一律拒。 */
+function readShellVersion(): string {
+    try {
+        const bridge = (window as unknown as { AndroidShell?: { getVersion?: () => string } }).AndroidShell;
+        const version = bridge?.getVersion?.();
+        return version ? `壳 ${version}` : "非壳环境";
+    } catch {
+        return "壳版本未知";
+    }
+}
+
+/**
+ * 要一路麦克风流。WebView 首次授权后常有一次假失败，等一拍再要一次；
+ * 仍然失败就把真实错误名与壳版本抛出去，避免只看到同一句笼统提示。
+ */
+async function requestMicStream(): Promise<MediaStream> {
+    try {
+        return await navigator.mediaDevices.getUserMedia({ audio: true });
+    } catch {
+        await new Promise(resolve => setTimeout(resolve, 500));
+        try {
+            return await navigator.mediaDevices.getUserMedia({ audio: true });
+        } catch (second) {
+            throw new Error(`麦克风打不开：${describeMicError(second)}｜${readShellVersion()}`);
+        }
+    }
+}
+
 /** 按下开始录音。resolve 时麦克风已经在录；权限被拒等失败会 reject。 */
 export async function startCallRecording(): Promise<ActiveCallRecording> {
     if (!isCallRecordingSupported()) throw new Error("当前环境不支持录音");
 
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: true }).catch(() => {
-        throw new Error("麦克风权限被拒绝或不可用");
-    });
+    const stream = await requestMicStream();
 
     // 优先 opus：体积小、转写接口普遍支持
     const mime = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4"]
