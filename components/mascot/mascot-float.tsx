@@ -623,6 +623,8 @@ export function MascotFloat() {
   const msgLongPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const msgLongPressStartRef = useRef<{ x: number; y: number } | null>(null);
   const msgLongPressTriggeredRef = useRef(false);
+  // 工具卡轻点判定：小卷正在回复时也要能看回执，所以单独记一份起点
+  const toolStepTapStartRef = useRef<{ x: number; y: number } | null>(null);
   const visibleMascotEntries = mascotMessages
     .map((msg, rawIndex) => ({ msg, rawIndex }))
     .filter(({ msg }) => !msg.hidden && !isHiddenMascotPlaceholder(msg));
@@ -877,6 +879,27 @@ export function MascotFloat() {
     }
   }, []);
 
+  // 工具卡点开展开：pointerdown 里 preventDefault() 会连带压掉兼容的 click 事件，
+  // 所以不能用 onClick，只能在抬手时自己判断"是轻点还是长按"。
+  const handleMascotToolStepPointerUp = useCallback((event: ReactPointerEvent, stepKey: string) => {
+    const start = toolStepTapStartRef.current;
+    toolStepTapStartRef.current = null;
+    msgLongPressStartRef.current = null;
+    if (msgLongPressTimerRef.current) {
+      clearTimeout(msgLongPressTimerRef.current);
+      msgLongPressTimerRef.current = null;
+    }
+    if (msgLongPressTriggeredRef.current) {
+      msgLongPressTriggeredRef.current = false;
+      return;
+    }
+    if (!start) return;
+    const dx = Math.abs(event.clientX - start.x);
+    const dy = Math.abs(event.clientY - start.y);
+    if (dx > 10 || dy > 10) return; // 当滚动处理
+    setExpandedToolStepKey((prev) => (prev === stepKey ? null : stepKey));
+  }, []);
+
   const handleMascotMessagePointerMove = useCallback((event: ReactPointerEvent) => {
     if (!msgLongPressStartRef.current) return;
     const dx = Math.abs(event.clientX - msgLongPressStartRef.current.x);
@@ -997,8 +1020,11 @@ export function MascotFloat() {
           data-running={running ? "1" : undefined}
           data-success={!running && success ? "1" : undefined}
           data-error={!running && !success ? "1" : undefined}
-          onPointerDown={(event) => handleMascotMessagePointerDown(event, rawIndex)}
-          onPointerUp={handleMascotMessagePointerUp}
+          onPointerDown={(event) => {
+            toolStepTapStartRef.current = { x: event.clientX, y: event.clientY };
+            handleMascotMessagePointerDown(event, rawIndex);
+          }}
+          onPointerUp={(event) => handleMascotToolStepPointerUp(event, stepKey)}
           onPointerCancel={cancelMascotMessageLongPress}
           onPointerLeave={cancelMascotMessageLongPress}
           onPointerMove={handleMascotMessagePointerMove}
@@ -1008,11 +1034,6 @@ export function MascotFloat() {
             openMascotMessageMenu(rawIndex);
           }}
           {...(activeMascotMessageIndex === rawIndex ? { "data-active": "1" } : {})}
-          onClick={() => {
-            // 长按菜单打开时不抢点击
-            if (activeMascotMessageIndex !== null) return;
-            setExpandedToolStepKey((prev) => (prev === stepKey ? null : stepKey));
-          }}
         >
           {renderMascotMessageMenu(rawIndex)}
           <div className="mascot-tool-step-main">
@@ -1022,6 +1043,9 @@ export function MascotFloat() {
             <span className="mascot-tool-step-name">{shownName}</span>
             {!running && (
               <span className="mascot-tool-step-result" title={label}>{label.slice(0, 80)}{label.length > 80 ? "…" : ""}</span>
+            )}
+            {!running && label.length > 80 && (
+              <span className="mascot-tool-step-caret" aria-hidden="true">{expanded ? "▴" : "▾"}</span>
             )}
             {expanded && (
               <button
@@ -1816,6 +1840,12 @@ export function MascotFloat() {
           text-overflow: ellipsis;
           white-space: nowrap;
           min-width: 0;
+        }
+        .mascot-tool-step-caret {
+          flex-shrink: 0;
+          margin-left: 2px;
+          color: var(--mascot-text-dim, rgba(255,255,255,0.45));
+          font-size: calc(10px*var(--app-text-scale,1));
         }
         .mascot-tool-step[data-expanded="1"] {
           -webkit-user-select: text;
